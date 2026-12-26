@@ -11,17 +11,20 @@ use windows::{
             BeginPaint, EndPaint, FrameRect, GetStockObject, HBRUSH, IntersectRect, InvalidateRect,
             PAINTSTRUCT, UnionRect, UpdateWindow, WHITE_BRUSH,
         },
-        System::LibraryLoader::GetModuleHandleW,
+        System::{LibraryLoader::GetModuleHandleW, SystemServices::MK_CONTROL},
         UI::{
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE},
+            Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+                ReleaseCapture, SendInput, SetCapture, VIRTUAL_KEY, VK_ESCAPE,
+            },
             WindowsAndMessaging::{
                 ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
                 FindWindowW, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
                 IDC_CROSS, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
                 SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
                 WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WNDCLASSW, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_POPUP,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -32,6 +35,9 @@ use crate::canvas::{Canvas, Desktop};
 
 const CLASS_NAME: PCWSTR = w!("typewriter-overlay");
 
+/// No keyboard has this key, so pressing it has no effect in any program.
+const UNASSIGNED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
+
 /// Smaller boxes are treated as an accidental click.
 const MIN_SIZE: i32 = 5;
 
@@ -40,7 +46,10 @@ struct State {
     dimmed: Canvas,
     /// Frames are put together here first so that they never flicker.
     frame: Canvas,
+    /// The corner where the drag began, while the button is down.
     start: Cell<Option<POINT>>,
+    pointer: Cell<POINT>,
+    right_button: Cell<bool>,
     selection: Cell<RECT>,
     outcome: Cell<Option<Outcome>>,
 }
@@ -76,6 +85,8 @@ pub fn select() -> Result<Option<RgbaImage>> {
         frame: Canvas::new(desktop.width, desktop.height)?,
         bright,
         start: Cell::new(None),
+        pointer: Cell::new(POINT::default()),
+        right_button: Cell::new(false),
         selection: Cell::new(RECT::default()),
         outcome: Cell::new(None),
     });
@@ -98,7 +109,7 @@ pub fn select() -> Result<Option<RgbaImage>> {
         )?;
         SetWindowLongPtrW(window, GWLP_USERDATA, &raw const *state as isize);
         let _ = ShowWindow(window, SW_SHOW);
-        let _ = SetForegroundWindow(window);
+        take_focus(window);
         let _ = UpdateWindow(window);
         // Games often lock the pointer to their own window.
         let _ = ClipCursor(None);
@@ -122,6 +133,33 @@ pub fn select() -> Result<Option<RgbaImage>> {
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         let _ = DestroyWindow(window);
         Ok((outcome == Some(Outcome::Selected)).then(|| state.bright.crop(state.selection.get())))
+    }
+}
+
+/// Windows only lets a program come to the front right after it has received
+/// input. A shortcut that arrives as raw input does not count, but input that the
+/// program sends itself does.
+unsafe fn take_focus(window: HWND) {
+    unsafe {
+        let _ = SetForegroundWindow(window);
+        if GetForegroundWindow() == window {
+            return;
+        }
+        let key = |flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: UNASSIGNED_KEY,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        SendInput(
+            &[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)],
+            size_of::<INPUT>() as i32,
+        );
+        let _ = SetForegroundWindow(window);
     }
 }
 
@@ -157,11 +195,20 @@ unsafe extern "system" fn window_proc(
             }
             WM_LBUTTONDOWN => {
                 state.start.set(Some(point(lparam)));
+                state.pointer.set(point(lparam));
                 SetCapture(window);
             }
             WM_MOUSEMOVE => {
-                if let Some(start) = state.start.get() {
-                    let new = between(start, point(lparam));
+                if let Some(mut start) = state.start.get() {
+                    let pointer = point(lparam);
+                    let before = state.pointer.replace(pointer);
+                    // With Ctrl, the first corner follows and the box moves.
+                    if wparam.0 as u32 & MK_CONTROL.0 != 0 {
+                        start.x += pointer.x - before.x;
+                        start.y += pointer.y - before.y;
+                        state.start.set(Some(start));
+                    }
+                    let new = between(start, pointer);
                     let old = state.selection.replace(new);
                     let mut changed = RECT::default();
                     let _ = UnionRect(&mut changed, &old, &new);
@@ -184,8 +231,14 @@ unsafe extern "system" fn window_proc(
             WM_KEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => {
                 state.finish(Outcome::Cancelled);
             }
-            WM_RBUTTONDOWN | WM_CLOSE => {
-                state.finish(Outcome::Cancelled);
+            WM_CLOSE => state.finish(Outcome::Cancelled),
+            // Closing on the press would send the release to the window below.
+            // A release alone means that the button was already down in the game.
+            WM_RBUTTONDOWN => state.right_button.set(true),
+            WM_RBUTTONUP => {
+                if state.right_button.get() {
+                    state.finish(Outcome::Cancelled);
+                }
             }
             WM_ACTIVATE if wparam.0 as u32 & 0xffff == WA_INACTIVE => {
                 state.finish(Outcome::LostFocus);

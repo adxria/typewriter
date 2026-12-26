@@ -2,6 +2,7 @@
 
 mod canvas;
 mod clipboard;
+mod hotkey;
 mod overlay;
 mod reader;
 mod tray;
@@ -9,24 +10,17 @@ mod tray;
 use std::{cell::OnceCell, process::Command as Process};
 
 use anyhow::{Context, Result, ensure};
-use typewriter::{
-    config::{Config, Paths},
-    shortcut::Shortcut,
-};
+use typewriter::config::{Config, Paths};
 use windows::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM},
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
-            Input::KeyboardAndMouse::{
-                HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-                RegisterHotKey,
-            },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
                 MB_ICONERROR, MSG, MessageBoxW, PostQuitMessage, RegisterClassW,
-                RegisterWindowMessageW, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY, WM_HOTKEY,
+                RegisterWindowMessageW, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY,
                 WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
             },
         },
@@ -34,15 +28,15 @@ use windows::{
     core::{HSTRING, w},
 };
 
+use hotkey::Hotkey;
 use reader::{Reader, Report, WM_REPORT};
 use tray::{Command, Tray, WM_TRAY};
-
-const HOTKEY_ID: i32 = 1;
 
 struct App {
     window: HWND,
     paths: Paths,
     tray: Tray,
+    hotkey: Hotkey,
     reader: Reader,
     taskbar_restarted: u32,
 }
@@ -77,14 +71,15 @@ fn run() -> Result<()> {
         let app = App {
             window,
             tray: Tray::new(window, format!("typewriter: {}", config.shortcut))?,
+            hotkey: Hotkey::register(window, config.shortcut.clone())?,
             reader: Reader::start(paths.screen_ai.clone(), config.language, window),
             paths,
             taskbar_restarted: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
-        if register_shortcut(window, &config.shortcut).is_err() {
+        if app.hotkey.taken {
             app.tray.notify(
                 &format!("{} is already taken", config.shortcut),
-                "Another program uses this shortcut. Choose a different one in the settings.",
+                "Another program uses this shortcut too. Choose a different one in the settings.",
             );
         }
         APP.with(|cell| cell.set(app).ok().context("the app was started twice"))?;
@@ -126,29 +121,13 @@ unsafe fn create_window() -> Result<HWND> {
     }
 }
 
-fn register_shortcut(window: HWND, shortcut: &Shortcut) -> windows::core::Result<()> {
-    let modifiers = [
-        (shortcut.alt, MOD_ALT),
-        (shortcut.ctrl, MOD_CONTROL),
-        (shortcut.shift, MOD_SHIFT),
-        (shortcut.win, MOD_WIN),
-    ]
-    .into_iter()
-    .filter(|(used, _)| *used)
-    .fold(MOD_NOREPEAT, |all: HOT_KEY_MODIFIERS, (_, one)| all | one);
-    unsafe { RegisterHotKey(Some(window), HOTKEY_ID, modifiers, shortcut.key.into()) }
-}
-
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let handled = APP.with(|app| {
-        app.get()
-            .is_some_and(|app| app.handle(message, wparam, lparam))
-    });
+    let handled = APP.with(|app| app.get().is_some_and(|app| app.handle(message, lparam)));
     if handled {
         LRESULT(0)
     } else {
@@ -157,9 +136,9 @@ unsafe extern "system" fn window_proc(
 }
 
 impl App {
-    fn handle(&self, message: u32, _wparam: WPARAM, lparam: LPARAM) -> bool {
+    fn handle(&self, message: u32, lparam: LPARAM) -> bool {
         match message {
-            WM_HOTKEY => self.grab(),
+            _ if self.hotkey.is_pressed(message, lparam) => self.grab(),
             WM_REPORT => self.deliver(unsafe { reader::take_report(lparam) }),
             WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => self.open_menu(),
             WM_DESTROY => {
