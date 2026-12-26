@@ -1,0 +1,15 @@
+[package]
+name = "typewriter"
+version = "0.1.0"
+edition = "2024"
+description = "Grab text from any game window and read it in your browser"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+libloading = "0.8"
+prost = "0.13"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
