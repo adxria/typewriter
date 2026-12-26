@@ -1,0 +1,68 @@
+# typewriter
+
+Grab text from any game window and read it in your browser, where a dictionary
+extension such as [Yomitan](https://yomitan.wiki) can explain every word.
+
+Press a shortcut, drag a box over the text, and keep playing. The text appears
+on a page on your own computer and is saved there. Text recognition works
+offline.
+
+It was made for learning Japanese with games. Japanese text gets extra care:
+furigana is left out and typical recognition mistakes are fixed. Other languages
+work too.
+
+## Install
+
+You need Windows 10 or 11 (64-bit).
+
+1. Download `typewriter.exe` from the
+   [latest release](https://github.com/adxria/typewriter/releases/latest) and put
+   it anywhere you like. Windows may warn you, because the program is not signed.
+2. Download
+   [Screen AI](https://chrome-infra-packages.appspot.com/dl/chromium/third_party/screen-ai/windows-amd64/+/latest)
+   (77 MB), which recognizes the text. It comes from Google's server for Chromium
+   and is not part of typewriter.
+3. Press Win+R, enter `%LOCALAPPDATA%` and create the folder
+   `typewriter\screen-ai` there. Open the zip file and copy everything from its
+   `resources` folder into it, so that `chrome_screen_ai.dll` is directly inside
+   `screen-ai`.
+4. Start `typewriter.exe`. Its icon appears near the clock.
+
+To keep everything in one place instead, create a folder named `data` next to
+`typewriter.exe` and put `screen-ai` in there. Settings and saved text are then
+kept in `data` too.
+
+## Use
+
+- **Alt+Q** freezes the screen. Drag a box over the text to read it. Esc or a
+  right-click cancels.
+- **Click the icon** to open the page. You can edit, copy and delete text there,
+  or open it in a translator or a chat with an AI.
+- **Right-click the icon** to choose whether text goes to the page, the clipboard
+  or both, and to open the settings, such as the shortcut and the language.
+
+The game must run in a window or in borderless mode, not in exclusive fullscreen.
+
+## Game mods
+
+Mods can send text directly from a game, without recognition mistakes. Existing
+ones are in [typewriter-mods](https://github.com/adxria/typewriter-mods). To
+write your own, see [Sending text from a game mod](docs/mod-api.md).
+
+## Privacy
+
+Nothing leaves your computer unless you click a link next to a text, which opens
+that website with the text. Other computers and websites cannot open the page.
+
+## Build
+
+You need [Rust](https://rustup.rs).
+
+```
+cargo build --release
+```
+
+## License
+
+[MIT](LICENSE). Screen AI belongs to Google, has its own license and was made for
+Chrome, so a future version may stop working here.
