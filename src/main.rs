@@ -10,14 +10,14 @@ mod tray;
 use std::{
     cell::{Cell, OnceCell},
     process::Command as Process,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use anyhow::{Context, Error, Result, ensure};
 use typewriter::{
     config::{self, Config, Output, Paths},
     history::{History, NewLine, Source},
-    server::{self, Page, Settings},
+    server::{self, Page},
 };
 use windows::{
     Win32::{
@@ -30,7 +30,7 @@ use windows::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
                 MB_ICONERROR, MSG, MessageBoxW, PostQuitMessage, RegisterClassW,
                 RegisterWindowMessageW, SW_SHOWNORMAL, TranslateMessage, WINDOW_EX_STYLE,
-                WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
+                WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
             },
         },
     },
@@ -51,6 +51,8 @@ struct App {
     output: Cell<Output>,
     /// The address of the page, or why there is none.
     page: Result<String>,
+    /// The second click of a double-click is not over yet.
+    is_double_click: Cell<bool>,
     taskbar_restarted: u32,
 }
 
@@ -78,18 +80,15 @@ fn run() -> Result<()> {
         );
 
         let paths = Paths::find()?;
-        let config = Config::load(&paths)?;
+        let config = Config::load(&paths.config)?;
         let history = Arc::new(History::open(paths.history.clone())?);
         overlay::register();
         let window = create_window()?;
         let page = Page {
             history: history.clone(),
             config: paths.config.clone(),
-            settings: Mutex::new(Settings {
-                shortcut: config.shortcut.to_string(),
-                language: config.language,
-                links: config.links,
-            }),
+            shortcut: config.shortcut.clone(),
+            language: config.language,
         };
         let page = server::start(page, config.port)
             .map(|address| format!("http://{address}"))
@@ -107,6 +106,7 @@ fn run() -> Result<()> {
             history,
             output: Cell::new(config.output),
             page,
+            is_double_click: Cell::new(false),
             paths,
             taskbar_restarted: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
@@ -176,8 +176,12 @@ impl App {
         match message {
             _ if self.hotkey.is_pressed(message, lparam) => self.grab(),
             WM_REPORT => self.deliver(unsafe { reader::take_report(lparam) }),
-            WM_TRAY if lparam.0 as u32 == WM_LBUTTONUP => self.open_page(),
-            WM_TRAY if lparam.0 as u32 == WM_RBUTTONUP => self.open_menu(),
+            WM_TRAY => match lparam.0 as u32 {
+                WM_LBUTTONDBLCLK => self.is_double_click.set(true),
+                WM_LBUTTONUP if !self.is_double_click.take() => self.open_page(),
+                WM_RBUTTONUP => self.open_menu(),
+                _ => {}
+            },
             WM_DESTROY => {
                 self.tray.remove();
                 unsafe { PostQuitMessage(0) };

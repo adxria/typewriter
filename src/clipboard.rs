@@ -44,10 +44,13 @@ unsafe fn fill(text: &[u16]) -> windows::core::Result<()> {
         EmptyClipboard()?;
         let memory = GlobalAlloc(GMEM_MOVEABLE, size_of_val(text))?;
         let target = GlobalLock(memory).cast::<u16>();
-        if !target.is_null() {
-            ptr::copy_nonoverlapping(text.as_ptr(), target, text.len());
-            let _ = GlobalUnlock(memory);
+        if target.is_null() {
+            let error = windows::core::Error::from_thread();
+            let _ = GlobalFree(Some(memory));
+            return Err(error);
         }
+        ptr::copy_nonoverlapping(text.as_ptr(), target, text.len());
+        let _ = GlobalUnlock(memory);
         // On success the memory belongs to the clipboard.
         if let Err(error) = SetClipboardData(CF_UNICODETEXT.0.into(), Some(HANDLE(memory.0))) {
             let _ = GlobalFree(Some(memory));

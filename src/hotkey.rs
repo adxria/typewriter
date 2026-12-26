@@ -30,10 +30,14 @@ const HOTKEY_ID: i32 = 1;
 /// One key press can be reported twice, a moment apart.
 const SAME_PRESS_MS: u32 = 100;
 
+/// Windows repeats a held key at least this often. The release can go missing,
+/// for example when the computer is locked.
+const REPEAT_MS: u32 = 1500;
+
 pub struct Hotkey {
     shortcut: Shortcut,
-    /// Whether the main key is down. Holding it repeats the press.
-    held: Cell<bool>,
+    /// When the main key was last reported as down, until it is released.
+    held_at: Cell<Option<u32>>,
     last_press: Cell<Option<u32>>,
     /// Another program has reserved the same shortcut.
     pub taken: bool,
@@ -64,7 +68,7 @@ impl Hotkey {
                 RegisterHotKey(Some(window), HOTKEY_ID, modifiers, shortcut.key.into()).is_err();
             Ok(Self {
                 shortcut,
-                held: Cell::new(false),
+                held_at: Cell::new(None),
                 last_press: Cell::new(None),
                 taken,
             })
@@ -93,8 +97,10 @@ impl Hotkey {
         if key != self.shortcut.key {
             return false;
         }
-        let was_held = self.held.replace(down);
-        down && !was_held && self.modifiers_match()
+        let now = unsafe { GetMessageTime() } as u32;
+        let last = self.held_at.replace(down.then_some(now));
+        let is_repeat = last.is_some_and(|last| now.wrapping_sub(last) <= REPEAT_MS);
+        down && !is_repeat && self.modifiers_match()
     }
 
     fn modifiers_match(&self) -> bool {

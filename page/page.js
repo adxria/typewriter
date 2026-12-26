@@ -23,28 +23,55 @@ let joined = localStorage.getItem("joined") === "true";
 // ---- Changes from the app ----
 
 async function loadSettings() {
-  try {
-    settings = await (await fetch("/api/settings")).json();
-  } catch {
-    // The message about the missing app appears as soon as connecting fails.
+  const response = await fetch("/api/settings").catch(() => null);
+  // The notice about the missing app appears as soon as connecting fails.
+  if (!response) return;
+  if (response.ok) {
+    settings = await response.json();
+  } else {
+    showMessage(`Could not read the settings: ${await response.text()}`);
   }
 }
 
+// Browsers only allow a few connections to the same address, and each connected
+// tab uses one all the time. So only the tab that was used last is connected.
+const otherTabs = new BroadcastChannel("typewriter");
+/** The connection, or null while another tab is connected. */
+let events = null;
+let retryTimer;
+
 function connect() {
-  const events = new EventSource("/api/events");
+  disconnect();
+  otherTabs.postMessage("connected");
+  events = new EventSource("/api/events");
   // The settings may be different after the app was started again.
   events.onopen = () => loadSettings().then(render);
   events.onmessage = ({ data }) => {
-    $("offline").hidden = true;
+    $("notice").hidden = true;
     receive(JSON.parse(data));
   };
-  events.onerror = () => {
-    $("offline").hidden = false;
+  events.onerror = ({ target }) => {
+    showNotice("typewriter is not running. This page connects again as soon as you start it.");
     // Browsers do not always try again by themselves.
-    if (events.readyState === EventSource.CLOSED) {
-      setTimeout(connect, 2000);
+    if (target.readyState === EventSource.CLOSED) {
+      retryTimer = setTimeout(connect, 2000);
     }
   };
+}
+
+function disconnect() {
+  clearTimeout(retryTimer);
+  events?.close();
+  events = null;
+}
+
+function connectIfUsed() {
+  if (!events && !document.hidden) connect();
+}
+
+function showNotice(text) {
+  $("notice").textContent = text;
+  $("notice").hidden = false;
 }
 
 function receive(event) {
@@ -75,11 +102,13 @@ function receive(event) {
   }
   render();
 
-  if (event.type === "all" || event.type === "add") {
+  // Text that a filter hides must not move the page.
+  const isAdded = event.type === "add" && elements.has(event.line.id);
+  if (isAdded || event.type === "all") {
     const isEditing = list.querySelector("textarea") !== null;
     if ((wasAtEnd || event.grabbed) && !isEditing) {
       showNewest();
-    } else if (event.type === "add" && !isAtEnd()) {
+    } else if (isAdded && !isAtEnd()) {
       $("newest").hidden = false;
     }
   }
@@ -89,10 +118,8 @@ function receive(event) {
 
 function render() {
   const sessions = findSessions();
-  const labels = renderLabels();
-  const visible = [...lines.values()].filter(
-    (line) => labels.size === 0 || !hiddenLabels.has(line.label ?? ""),
-  );
+  renderLabels();
+  const visible = visibleLines();
   const shown = visible.slice(-limit);
 
   const old = elements;
@@ -163,11 +190,24 @@ function findSessions() {
   return sessions;
 }
 
-/** Shows one button per label, or none if there are no labels. */
+/** Every label that is used, with "" for lines without one. */
+function findLabels() {
+  const labels = [...new Set([...lines.values()].map((line) => line.label ?? ""))].sort();
+  // Without any labels there is nothing to filter.
+  return labels.join() === "" ? [] : labels;
+}
+
+function visibleLines() {
+  const hidden = new Set(findLabels().filter((label) => hiddenLabels.has(label)));
+  return [...lines.values()].filter((line) => !hidden.has(line.label ?? ""));
+}
+
+/** Shows one button per label. */
 function renderLabels() {
-  const labels = new Set([...lines.values()].map((line) => line.label ?? "").sort());
-  if (labels.size === 1 && labels.has("")) labels.clear();
-  const buttons = [...labels].map((label) => {
+  const labels = findLabels();
+  const version = JSON.stringify(labels.map((label) => [label, hiddenLabels.has(label)]));
+  if ($("labels").version === version) return;
+  const buttons = labels.map((label) => {
     const button = document.createElement("button");
     button.textContent = label || "no label";
     button.ariaPressed = !hiddenLabels.has(label);
@@ -179,15 +219,10 @@ function renderLabels() {
     };
     return button;
   });
-  // Replacing a focused button would take the keyboard focus away.
-  const summary = JSON.stringify([...labels].map((label) => [label, hiddenLabels.has(label)]));
-  if ($("labels").summary !== summary) {
-    const focused = [...$("labels").children].indexOf(document.activeElement);
-    $("labels").summary = summary;
-    $("labels").replaceChildren(...buttons);
-    buttons[focused]?.focus();
-  }
-  return labels;
+  const focused = [...$("labels").children].indexOf(document.activeElement);
+  $("labels").version = version;
+  $("labels").replaceChildren(...buttons);
+  buttons[focused]?.focus();
 }
 
 function createHeading(game, time, id) {
@@ -196,14 +231,9 @@ function createHeading(game, time, id) {
   heading.querySelector("time").textContent = day.format(time);
   heading.querySelector("button").onclick = () => {
     const sessions = findSessions();
-    const labels = renderLabels();
     // Lines that a filter hides stay.
-    remove(
-      [...lines.values()]
-        .filter((line) => sessions.get(line.id).id === id)
-        .filter((line) => labels.size === 0 || !hiddenLabels.has(line.label ?? ""))
-        .map((line) => line.id),
-    );
+    const session = visibleLines().filter((line) => sessions.get(line.id).id === id);
+    remove(session.map((line) => line.id));
   };
   return heading;
 }
@@ -383,7 +413,9 @@ function addLinkRow({ name, url }) {
   return row;
 }
 
-$("edit-links").onclick = () => {
+$("edit-links").onclick = async () => {
+  // The links may have been changed in the settings file.
+  await loadSettings();
   $("link-error").textContent = "";
   $("link-rows").replaceChildren();
   settings.links.forEach(addLinkRow);
@@ -430,5 +462,12 @@ addEventListener("scroll", () => {
 });
 history.scrollRestoration = "manual";
 
+otherTabs.onmessage = () => {
+  disconnect();
+  showNotice("This page is open in another tab. Click here to use this one.");
+};
+addEventListener("visibilitychange", connectIfUsed);
+addEventListener("focus", connectIfUsed);
+
 await loadSettings();
-connect();
+connectIfUsed();

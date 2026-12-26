@@ -1,6 +1,6 @@
 //! The icon near the clock, its menu and its notifications.
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use typewriter::config::Output;
 use windows::{
     Win32::{
@@ -65,17 +65,20 @@ impl Tray {
             )?
         };
         let tray = Self { window, icon, tip };
-        ensure!(tray.show(), "could not add the icon near the clock");
+        tray.show();
         Ok(tray)
     }
 
-    /// Adds the icon. Needed again whenever the taskbar has restarted.
-    pub fn show(&self) -> bool {
+    /// Adds the icon. Needed again when the taskbar appears, which can be after
+    /// the app has started.
+    pub fn show(&self) {
         let mut data = self.data(NIF_ICON | NIF_MESSAGE | NIF_TIP);
         data.hIcon = self.icon;
         data.uCallbackMessage = WM_TRAY;
         copy_text(&mut data.szTip, &self.tip);
-        unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() }
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_ADD, &data);
+        }
     }
 
     /// Without this, a dead icon stays until the pointer moves over it.

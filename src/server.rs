@@ -8,25 +8,28 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError, mpsc::RecvTimeoutError},
+    sync::{Arc, mpsc::RecvTimeoutError},
     thread,
     time::Duration,
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Error, Result, anyhow};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::{
-    config::{self, Link},
+    config::{self, Config, Link},
     history::{History, NewLine, Source},
     ocr::Language,
+    shortcut::Shortcut,
 };
 
 const MAX_BODY: u64 = 256 * 1024;
 
 /// Writing something now and then is the only way to notice a closed page.
 const HEARTBEAT: Duration = Duration::from_secs(15);
+
+const RESTART_DELAY: Duration = Duration::from_millis(200);
 
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -37,17 +40,18 @@ const TEXT: &str = "text/plain; charset=utf-8";
 
 pub struct Page {
     pub history: Arc<History>,
-    /// Links that are changed on the page are saved here.
+    /// The file with the links, which the page can change.
     pub config: PathBuf,
-    pub settings: Mutex<Settings>,
+    pub shortcut: Shortcut,
+    pub language: Language,
 }
 
 /// What the page needs to know.
 #[derive(Serialize)]
-pub struct Settings {
-    pub shortcut: String,
-    pub language: Language,
-    pub links: Vec<Link>,
+struct Settings<'a> {
+    shortcut: &'a Shortcut,
+    language: Language,
+    links: Vec<Link>,
 }
 
 #[derive(Deserialize)]
@@ -70,16 +74,28 @@ pub fn start(page: Page, port: u16) -> Result<SocketAddr> {
         .ok_or_else(|| anyhow!("the server has no address"))?;
     let page = Arc::new(page);
     thread::spawn(move || {
-        for request in server.incoming_requests() {
-            let page = page.clone();
-            // A slow program must not keep the others waiting.
-            thread::spawn(move || page.handle(request, address.port()));
+        let mut server = Ok(server);
+        loop {
+            if let Ok(server) = server {
+                page.serve(&server, address.port());
+            }
+            // The server gives up after a single failed connection.
+            thread::sleep(RESTART_DELAY);
+            server = Server::http(address);
         }
     });
     Ok(address)
 }
 
 impl Page {
+    fn serve(self: &Arc<Self>, server: &Server, port: u16) {
+        for request in server.incoming_requests() {
+            let page = self.clone();
+            // A slow program must not keep the others waiting.
+            thread::spawn(move || page.handle(request, port));
+        }
+    }
+
     fn handle(&self, mut request: Request, port: u16) {
         let path = request.url().split('?').next().unwrap_or("").to_owned();
         let method = request.method().clone();
@@ -116,35 +132,35 @@ impl Page {
             (Method::Get, "/page.js") => Ok(Reply::new(SCRIPT, include_bytes!("../page/page.js"))),
             (Method::Get, "/icon.png") => Ok(Reply::new(PNG, include_bytes!("../assets/icon.png"))),
             (Method::Get, "/api/settings") => {
-                let settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
-                Reply::json(200, &*settings)
+                let settings = Settings {
+                    shortcut: &self.shortcut,
+                    language: self.language,
+                    links: Config::load(&self.config)?.links,
+                };
+                Reply::json(200, &settings)
             }
             (Method::Put, "/api/links") => {
                 let links: Vec<Link> = read_json(request)?;
-                config::save_links(&self.config, &links).map_err(Reply::refused)?;
-                let mut settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
-                settings.links = links;
+                config::save_links(&self.config, &links)?;
                 Ok(Reply::done())
             }
             (Method::Post, "/api/lines") => {
                 let new: NewLine = read_json(request)?;
-                let line = self.history.add(new, Source::Mod).map_err(Reply::refused)?;
-                Reply::json(201, &line)
+                Reply::json(201, &self.history.add(new, Source::Mod)?)
             }
             (Method::Post, "/api/delete") => {
                 let ids: Vec<u64> = read_json(request)?;
-                self.history.delete(&ids).map_err(Reply::refused)?;
+                self.history.delete(&ids)?;
                 Ok(Reply::done())
             }
             (Method::Post, "/api/restore") => {
                 let ids: Vec<u64> = read_json(request)?;
-                self.history.restore(&ids).map_err(Reply::refused)?;
+                self.history.restore(&ids)?;
                 Ok(Reply::done())
             }
             (Method::Put, _) if let Some(id) = line.and_then(|id| id.parse().ok()) => {
                 let new: NewText = read_json(request)?;
-                let exists = self.history.edit(id, &new.text).map_err(Reply::refused)?;
-                if exists {
+                if self.history.edit(id, &new.text)? {
                     Ok(Reply::done())
                 } else {
                     Err(Reply::error(404, "this text was deleted"))
@@ -193,7 +209,7 @@ impl Reply {
     }
 
     fn json(status: u16, value: &impl Serialize) -> Result<Self, Self> {
-        let body = serde_json::to_vec(value).map_err(|error| Self::refused(error.into()))?;
+        let body = serde_json::to_vec(value).map_err(Error::from)?;
         Ok(Self {
             status,
             ..Self::new(JSON, &body)
@@ -206,8 +222,10 @@ impl Reply {
             ..Self::new(TEXT, text.as_bytes())
         }
     }
+}
 
-    fn refused(error: anyhow::Error) -> Self {
+impl From<Error> for Reply {
+    fn from(error: Error) -> Self {
         // Failing to use a file is the only problem that the sender did not
         // cause.
         let status = if error.root_cause().is::<std::io::Error>() {
@@ -288,11 +306,8 @@ mod tests {
             let page = Page {
                 history: Arc::new(History::open(self.folder.path.join("history.jsonl")).unwrap()),
                 config,
-                settings: Mutex::new(Settings {
-                    shortcut: "Alt+Q".to_owned(),
-                    language: Language::Japanese,
-                    links: Vec::new(),
-                }),
+                shortcut: "Alt+Q".parse()?,
+                language: Language::Japanese,
             };
             start(page, port)
         }

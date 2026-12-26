@@ -65,6 +65,8 @@ struct State {
     /// Deleted lines can be restored until the app is closed.
     deleted: Vec<Line>,
     next_id: u64,
+    /// Saving a line has failed, so the file may end with half of it.
+    has_partial_line: bool,
     listeners: Vec<Sender<Arc<str>>>,
 }
 
@@ -95,7 +97,13 @@ impl History {
             label: new.label.as_deref().and_then(clean_name),
             game: new.game.as_deref().and_then(clean_name),
         };
+        if state.has_partial_line {
+            let lines = state.lines.clone();
+            self.save(&mut state, lines)?;
+        }
+        state.has_partial_line = true;
         append(&self.path, &line).context("could not save the text")?;
+        state.has_partial_line = false;
         state.next_id += 1;
         state.publish(&Event::Add {
             line: &line,
@@ -157,6 +165,7 @@ impl History {
     fn save(&self, state: &mut State, lines: Vec<Line>) -> Result<()> {
         rewrite(&self.path, &lines).context("could not save the history")?;
         state.lines = lines;
+        state.has_partial_line = false;
         Ok(())
     }
 
@@ -335,6 +344,27 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(copies.len(), 1);
         assert_eq!(fs::read(&copies[0]).unwrap(), bytes);
+    }
+
+    #[test]
+    fn repairs_the_file_after_a_failed_save() {
+        let folder = TestFolder::new();
+        let path = folder.path.join("history.jsonl");
+        let history = History::open(path.clone()).unwrap();
+        history.add(new("one"), Source::Mod).unwrap();
+
+        // Saving fails while there is no folder.
+        let away = folder.path.with_extension("away");
+        fs::rename(&folder.path, &away).unwrap();
+        assert!(history.add(new("lost"), Source::Mod).is_err());
+        fs::rename(&away, &folder.path).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.extend(br#"{"id":2,"time":0,"te"#);
+        fs::write(&path, bytes).unwrap();
+
+        history.add(new("two"), Source::Mod).unwrap();
+        assert_eq!(texts(&History::open(path).unwrap()), ["one", "two"]);
+        assert_eq!(fs::read_dir(&folder.path).unwrap().count(), 1);
     }
 
     #[test]

@@ -63,7 +63,7 @@ pub struct Config {
 }
 
 /// Where grabbed text goes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Output {
     Page,
@@ -151,8 +151,7 @@ impl Paths {
 
 impl Config {
     /// Reads the settings, creating the file with defaults the first time.
-    pub fn load(paths: &Paths) -> Result<Self> {
-        let path = &paths.config;
+    pub fn load(path: &Path) -> Result<Self> {
         let text = match fs::read_to_string(path) {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 fs::write(path, DEFAULT_CONFIG).map(|()| DEFAULT_CONFIG.to_owned())
@@ -165,6 +164,8 @@ impl Config {
 
     fn parse(text: &str) -> Result<Self> {
         let config: Self = toml_edit::de::from_str(without_mark(text))?;
+        // Browsers treat port 80 differently, and port 0 is a random one.
+        ensure!(config.port >= 1024, "the port must be 1024 or higher");
         check_links(&config.links)?;
         Ok(config)
     }
@@ -261,6 +262,7 @@ mod tests {
         assert!(Config::parse("shortcut = \"Q\"").is_err());
         assert!(Config::parse("shortcutt = \"Alt+Q\"").is_err());
         assert!(Config::parse("output = \"printer\"").is_err());
+        assert!(Config::parse("port = 80").is_err());
         assert!(Config::parse("[[links]]\nname = \"a\"\nurl = \"javascript:b\"").is_err());
         assert!(Config::parse("\u{feff}language = \"other\"").is_ok());
     }
