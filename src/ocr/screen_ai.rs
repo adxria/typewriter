@@ -12,10 +12,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use image::RgbaImage;
 use libloading::Library;
 use prost::Message;
 
-use super::{Engine, Image, Line};
+use super::{Bounds, Engine, Line};
 
 const LIBRARY_NAME: &str = "chrome_screen_ai.dll";
 
@@ -80,15 +81,14 @@ impl ScreenAi {
     pub fn version(&self) -> (u32, u32) {
         self.version
     }
-
-    /// Images with a longer side than this lose detail.
-    pub fn max_dimension(&self) -> u32 {
-        self.max_dimension
-    }
 }
 
 impl Engine for ScreenAi {
-    fn recognize(&mut self, image: Image<'_>) -> Result<Vec<Line>> {
+    fn max_dimension(&self) -> u32 {
+        self.max_dimension
+    }
+
+    fn recognize(&mut self, image: &RgbaImage) -> Result<Vec<Line>> {
         let bitmap = SkBitmap::borrowing(image)?;
         let mut length = 0;
         let bytes = unsafe {
@@ -151,16 +151,16 @@ impl SkBitmap {
     const OPAQUE: i32 = 1;
 
     /// The result points into `image` and must not outlive it.
-    fn borrowing(image: Image<'_>) -> Result<Self> {
+    fn borrowing(image: &RgbaImage) -> Result<Self> {
         Ok(Self {
             pixel_ref: ptr::null(),
-            pixels: image.pixels.as_ptr(),
-            row_bytes: image.width as usize * 4,
+            pixels: image.as_raw().as_ptr(),
+            row_bytes: image.width() as usize * 4,
             color_space: ptr::null(),
             color_type: Self::RGBA_8888,
             alpha_type: Self::OPAQUE,
-            width: image.width.try_into()?,
-            height: image.height.try_into()?,
+            width: image.width().try_into()?,
+            height: image.height().try_into()?,
             mips: ptr::null(),
         })
     }
@@ -175,28 +175,40 @@ struct VisualAnnotation {
 
 #[derive(Message)]
 struct LineBox {
+    #[prost(message, optional, tag = "2")]
+    bounding_box: Option<Rect>,
     #[prost(string, tag = "3")]
     text: String,
-    #[prost(int32, tag = "5")]
-    block_id: i32,
     #[prost(int32, tag = "7")]
     direction: i32,
-    #[prost(float, tag = "10")]
-    confidence: f32,
-    #[prost(int32, tag = "11")]
-    paragraph_id: i32,
+}
+
+#[derive(Message)]
+struct Rect {
+    #[prost(int32, tag = "1")]
+    x: i32,
+    #[prost(int32, tag = "2")]
+    y: i32,
+    #[prost(int32, tag = "3")]
+    width: i32,
+    #[prost(int32, tag = "4")]
+    height: i32,
 }
 
 const DIRECTION_TOP_TO_BOTTOM: i32 = 3;
 
 impl From<LineBox> for Line {
     fn from(line: LineBox) -> Self {
+        let bounds = line.bounding_box.unwrap_or_default();
         Self {
             text: line.text,
-            block: line.block_id,
-            paragraph: line.paragraph_id,
+            bounds: Bounds {
+                x: bounds.x,
+                y: bounds.y,
+                width: bounds.width,
+                height: bounds.height,
+            },
             vertical: line.direction == DIRECTION_TOP_TO_BOTTOM,
-            confidence: line.confidence,
         }
     }
 }
@@ -218,10 +230,13 @@ mod tests {
             lines,
             [Line {
                 text: "鍵".into(),
-                block: 2,
-                paragraph: 1,
+                bounds: Bounds {
+                    x: 1,
+                    y: 0,
+                    width: 0,
+                    height: 0,
+                },
                 vertical: true,
-                confidence: 0.0,
             }]
         );
     }

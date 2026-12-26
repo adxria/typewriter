@@ -1,59 +1,52 @@
 //! Text recognition. Engines sit behind [`Engine`] so they can be swapped.
 
+mod cleanup;
 mod screen_ai;
 
 use anyhow::{Result, ensure};
+use image::{
+    RgbaImage,
+    imageops::{self, FilterType},
+};
 
+pub use cleanup::Language;
 pub use screen_ai::ScreenAi;
-
-/// A borrowed, tightly packed RGBA image.
-#[derive(Clone, Copy)]
-pub struct Image<'a> {
-    pixels: &'a [u8],
-    width: u32,
-    height: u32,
-}
-
-impl<'a> Image<'a> {
-    pub fn from_rgba(pixels: &'a [u8], width: u32, height: u32) -> Result<Self> {
-        ensure!(width > 0 && height > 0, "the image is empty");
-        ensure!(
-            pixels.len() as u64 == u64::from(width) * u64::from(height) * 4,
-            "the pixel buffer does not match a {width}x{height} RGBA image"
-        );
-        Ok(Self {
-            pixels,
-            width,
-            height,
-        })
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub text: String,
-    /// Lines that belong together share a block and a paragraph.
-    pub block: i32,
-    pub paragraph: i32,
+    pub bounds: Bounds,
     pub vertical: bool,
-    /// From 0 to 1.
-    pub confidence: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 pub trait Engine {
-    fn recognize(&mut self, image: Image<'_>) -> Result<Vec<Line>>;
+    /// Images with a longer side than this lose detail.
+    fn max_dimension(&self) -> u32;
+
+    /// Returns the lines in reading order.
+    fn recognize(&mut self, image: &RgbaImage) -> Result<Vec<Line>>;
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Reads the text in a picture, one line of text per line on screen.
+pub fn read(engine: &mut dyn Engine, picture: &RgbaImage, language: Language) -> Result<String> {
+    let (width, height) = picture.dimensions();
+    ensure!(width > 0 && height > 0, "the picture is empty");
 
-    #[test]
-    fn rejects_images_that_would_read_out_of_bounds() {
-        let pixels = [0; 16];
-        assert!(Image::from_rgba(&pixels, 2, 2).is_ok());
-        assert!(Image::from_rgba(&pixels, 2, 3).is_err());
-        assert!(Image::from_rgba(&[], 0, 0).is_err());
-        assert!(Image::from_rgba(&pixels, u32::MAX, u32::MAX).is_err());
-    }
+    // Similar characters such as プ and ブ are easier to tell apart when the
+    // text is larger.
+    let lines = if width.max(height) * 2 <= engine.max_dimension() {
+        let enlarged = imageops::resize(picture, width * 2, height * 2, FilterType::CatmullRom);
+        engine.recognize(&enlarged)?
+    } else {
+        engine.recognize(picture)?
+    };
+    Ok(cleanup::to_text(lines, language))
 }

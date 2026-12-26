@@ -1,0 +1,137 @@
+//! The icon near the clock, its menu and its notifications.
+
+use anyhow::{Result, ensure};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
+        UI::{
+            Shell::{
+                NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+                NOTIFY_ICON_DATA_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
+            },
+            WindowsAndMessaging::{
+                AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyMenu, GetCursorPos,
+                GetSystemMetrics, HICON, LR_DEFAULTCOLOR, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+                PostMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_NONOTIFY,
+                TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_NULL,
+            },
+        },
+    },
+    core::{HSTRING, PCWSTR, w},
+};
+
+/// Posted to the window when the icon is clicked.
+pub const WM_TRAY: u32 = WM_APP + 2;
+
+const ICON: &[u8] = include_bytes!("../assets/icon.png");
+const ICON_ID: u32 = 1;
+const SETTINGS: usize = 1;
+const QUIT: usize = 2;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    Settings,
+    Quit,
+}
+
+pub struct Tray {
+    window: HWND,
+    icon: HICON,
+    tip: String,
+}
+
+impl Tray {
+    pub fn new(window: HWND, tip: String) -> Result<Self> {
+        let icon = unsafe {
+            CreateIconFromResourceEx(
+                ICON,
+                true,
+                0x0003_0000,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_DEFAULTCOLOR,
+            )?
+        };
+        let tray = Self { window, icon, tip };
+        ensure!(tray.show(), "could not add the icon near the clock");
+        Ok(tray)
+    }
+
+    /// Adds the icon. Needed again whenever the taskbar has restarted.
+    pub fn show(&self) -> bool {
+        let mut data = self.data(NIF_ICON | NIF_MESSAGE | NIF_TIP);
+        data.hIcon = self.icon;
+        data.uCallbackMessage = WM_TRAY;
+        copy_text(&mut data.szTip, &self.tip);
+        unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() }
+    }
+
+    /// Without this, a dead icon stays until the pointer moves over it.
+    pub fn remove(&self) {
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &self.data(NOTIFY_ICON_DATA_FLAGS(0)));
+        }
+    }
+
+    pub fn notify(&self, title: &str, text: &str) {
+        let mut data = self.data(NIF_INFO);
+        copy_text(&mut data.szInfoTitle, title);
+        copy_text(&mut data.szInfo, text);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
+
+    pub fn show_menu(&self) -> Result<Option<Command>> {
+        unsafe {
+            let menu = CreatePopupMenu()?;
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(&self.tip))?;
+            AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
+            AppendMenuW(menu, MF_STRING, SETTINGS, w!("Settings"))?;
+            AppendMenuW(menu, MF_STRING, QUIT, w!("Quit"))?;
+
+            let mut pointer = POINT::default();
+            GetCursorPos(&mut pointer)?;
+            // Without these two steps the menu stays open when the user clicks
+            // somewhere else.
+            let _ = SetForegroundWindow(self.window);
+            let choice = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY,
+                pointer.x,
+                pointer.y,
+                None,
+                self.window,
+                None,
+            );
+            let _ = PostMessageW(Some(self.window), WM_NULL, WPARAM(0), LPARAM(0));
+            DestroyMenu(menu)?;
+            Ok(match choice.0 as usize {
+                SETTINGS => Some(Command::Settings),
+                QUIT => Some(Command::Quit),
+                _ => None,
+            })
+        }
+    }
+
+    fn data(&self, flags: NOTIFY_ICON_DATA_FLAGS) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.window,
+            uID: ICON_ID,
+            uFlags: flags,
+            ..Default::default()
+        }
+    }
+}
+
+/// Copies as much text as fits, always leaving a zero at the end.
+fn copy_text<const N: usize>(target: &mut [u16; N], text: &str) {
+    let mut length = 0;
+    for c in text.chars() {
+        if length + c.len_utf16() >= N {
+            break;
+        }
+        length += c.encode_utf16(&mut target[length..]).len();
+    }
+}
