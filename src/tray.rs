@@ -1,6 +1,7 @@
 //! The icon near the clock, its menu and its notifications.
 
 use anyhow::{Result, ensure};
+use typewriter::config::Output;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, WPARAM},
@@ -10,10 +11,11 @@ use windows::{
                 NOTIFY_ICON_DATA_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyMenu, GetCursorPos,
-                GetSystemMetrics, HICON, LR_DEFAULTCOLOR, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-                PostMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_NONOTIFY,
-                TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_NULL,
+                AppendMenuW, CheckMenuRadioItem, CreateIconFromResourceEx, CreatePopupMenu,
+                DestroyMenu, GetCursorPos, GetSystemMetrics, HICON, LR_DEFAULTCOLOR, MF_BYCOMMAND,
+                MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON, SM_CYSMICON,
+                SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY, TPM_RETURNCMD,
+                TrackPopupMenu, WM_APP, WM_NULL,
             },
         },
     },
@@ -25,11 +27,21 @@ pub const WM_TRAY: u32 = WM_APP + 2;
 
 const ICON: &[u8] = include_bytes!("../assets/icon.png");
 const ICON_ID: u32 = 1;
-const SETTINGS: usize = 1;
-const QUIT: usize = 2;
+const OPEN_PAGE: usize = 1;
+const SETTINGS: usize = 2;
+const QUIT: usize = 3;
+/// Followed by one number for each of [`OUTPUTS`].
+const FIRST_OUTPUT: usize = 4;
+const OUTPUTS: [(Output, PCWSTR); 3] = [
+    (Output::Both, w!("Send text to page and clipboard")),
+    (Output::Page, w!("Send text to page only")),
+    (Output::Clipboard, w!("Send text to clipboard only")),
+];
 
 #[derive(Clone, Copy)]
 pub enum Command {
+    OpenPage,
+    Output(Output),
     Settings,
     Quit,
 }
@@ -82,10 +94,28 @@ impl Tray {
         }
     }
 
-    pub fn show_menu(&self) -> Result<Option<Command>> {
+    /// `output` is the current setting.
+    pub fn show_menu(&self, output: Output) -> Result<Option<Command>> {
         unsafe {
             let menu = CreatePopupMenu()?;
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(&self.tip))?;
+            AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
+            AppendMenuW(menu, MF_STRING, OPEN_PAGE, w!("Open page"))?;
+            SetMenuDefaultItem(menu, OPEN_PAGE as u32, 0)?;
+            AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
+            for (number, (_, name)) in (FIRST_OUTPUT..).zip(OUTPUTS) {
+                AppendMenuW(menu, MF_STRING, number, name)?;
+            }
+            let selected = OUTPUTS.iter().position(|&(choice, _)| choice == output);
+            if let Some(index) = selected {
+                CheckMenuRadioItem(
+                    menu,
+                    FIRST_OUTPUT as u32,
+                    (FIRST_OUTPUT + OUTPUTS.len() - 1) as u32,
+                    (FIRST_OUTPUT + index) as u32,
+                    MF_BYCOMMAND.0,
+                )?;
+            }
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
             AppendMenuW(menu, MF_STRING, SETTINGS, w!("Settings"))?;
             AppendMenuW(menu, MF_STRING, QUIT, w!("Quit"))?;
@@ -107,9 +137,13 @@ impl Tray {
             let _ = PostMessageW(Some(self.window), WM_NULL, WPARAM(0), LPARAM(0));
             DestroyMenu(menu)?;
             Ok(match choice.0 as usize {
+                OPEN_PAGE => Some(Command::OpenPage),
                 SETTINGS => Some(Command::Settings),
                 QUIT => Some(Command::Quit),
-                _ => None,
+                number => number
+                    .checked_sub(FIRST_OUTPUT)
+                    .and_then(|index| OUTPUTS.get(index))
+                    .map(|&(output, _)| Command::Output(output)),
             })
         }
     }

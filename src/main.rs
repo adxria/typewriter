@@ -7,25 +7,34 @@ mod overlay;
 mod reader;
 mod tray;
 
-use std::{cell::OnceCell, process::Command as Process};
+use std::{
+    cell::{Cell, OnceCell},
+    process::Command as Process,
+    sync::{Arc, Mutex},
+};
 
-use anyhow::{Context, Result, ensure};
-use typewriter::config::{Config, Paths};
+use anyhow::{Context, Error, Result, ensure};
+use typewriter::{
+    config::{self, Config, Output, Paths},
+    history::{History, NewLine, Source},
+    server::{self, Page, Settings},
+};
 use windows::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM},
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+            Shell::ShellExecuteW,
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
                 MB_ICONERROR, MSG, MessageBoxW, PostQuitMessage, RegisterClassW,
-                RegisterWindowMessageW, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY,
-                WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
+                RegisterWindowMessageW, SW_SHOWNORMAL, TranslateMessage, WINDOW_EX_STYLE,
+                WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
             },
         },
     },
-    core::{HSTRING, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 use hotkey::Hotkey;
@@ -38,6 +47,10 @@ struct App {
     tray: Tray,
     hotkey: Hotkey,
     reader: Reader,
+    history: Arc<History>,
+    output: Cell<Output>,
+    /// The address of the page, or why there is none.
+    page: Result<String>,
     taskbar_restarted: u32,
 }
 
@@ -66,13 +79,34 @@ fn run() -> Result<()> {
 
         let paths = Paths::find()?;
         let config = Config::load(&paths)?;
+        let history = Arc::new(History::open(paths.history.clone())?);
         overlay::register();
         let window = create_window()?;
+        let page = Page {
+            history: history.clone(),
+            config: paths.config.clone(),
+            settings: Mutex::new(Settings {
+                shortcut: config.shortcut.to_string(),
+                language: config.language,
+                links: config.links,
+            }),
+        };
+        let page = server::start(page, config.port)
+            .map(|address| format!("http://{address}"))
+            .with_context(|| {
+                format!(
+                    "Another program may already use port {}. Choose a different one in the settings.",
+                    config.port
+                )
+            });
         let app = App {
             window,
             tray: Tray::new(window, format!("typewriter: {}", config.shortcut))?,
             hotkey: Hotkey::register(window, config.shortcut.clone())?,
             reader: Reader::start(paths.screen_ai.clone(), config.language, window),
+            history,
+            output: Cell::new(config.output),
+            page,
             paths,
             taskbar_restarted: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
@@ -82,6 +116,8 @@ fn run() -> Result<()> {
                 "Another program uses this shortcut too. Choose a different one in the settings.",
             );
         }
+        // Tells the user if there is no page.
+        app.page_address();
         APP.with(|cell| cell.set(app).ok().context("the app was started twice"))?;
 
         let mut message = MSG::default();
@@ -140,7 +176,8 @@ impl App {
         match message {
             _ if self.hotkey.is_pressed(message, lparam) => self.grab(),
             WM_REPORT => self.deliver(unsafe { reader::take_report(lparam) }),
-            WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => self.open_menu(),
+            WM_TRAY if lparam.0 as u32 == WM_LBUTTONUP => self.open_page(),
+            WM_TRAY if lparam.0 as u32 == WM_RBUTTONUP => self.open_menu(),
             WM_DESTROY => {
                 self.tray.remove();
                 unsafe { PostQuitMessage(0) };
@@ -159,32 +196,88 @@ impl App {
             return;
         }
         match overlay::select() {
-            Ok(Some(picture)) => self.reader.read(picture),
+            Ok(Some(selection)) => self.reader.read(selection),
             Ok(None) => {}
-            Err(error) => self
-                .tray
-                .notify("Could not freeze the screen", &format!("{error:#}")),
+            Err(error) => self.complain("Could not freeze the screen", &error),
         }
     }
 
     fn deliver(&self, report: Report) {
-        let result = match report {
-            Ok(text) if text.is_empty() => {
-                self.tray
-                    .notify("No text found", "Try a slightly larger box.");
-                Ok(())
-            }
-            Ok(text) => clipboard::set_text(self.window, &text),
-            Err(error) => Err(error),
+        let grab = match report {
+            Ok(grab) => grab,
+            Err(error) => return self.complain("Could not read the text", &error),
         };
-        if let Err(error) = result {
+        if grab.text.is_empty() {
             self.tray
-                .notify("Could not read the text", &format!("{error:#}"));
+                .notify("No text found", "Try a slightly larger box.");
+            return;
+        }
+        let output = self.output.get();
+        if output.to_clipboard()
+            && let Err(error) = clipboard::set_text(self.window, &grab.text)
+        {
+            self.complain("Could not copy the text", &error);
+        }
+        if output.to_page() {
+            let line = NewLine {
+                text: grab.text,
+                label: None,
+                game: grab.game,
+            };
+            if let Err(error) = self.history.add(line, Source::Grab) {
+                self.complain("Could not send the text to the page", &error);
+            }
+        }
+    }
+
+    fn complain(&self, title: &str, error: &Error) {
+        self.tray.notify(title, &format!("{error:#}"));
+    }
+
+    fn page_address(&self) -> Option<HSTRING> {
+        match &self.page {
+            Ok(address) => Some(address.into()),
+            Err(error) => {
+                self.complain("The page does not work", error);
+                None
+            }
+        }
+    }
+
+    fn open_page(&self) {
+        let Some(address) = self.page_address() else {
+            return;
+        };
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                &address,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // Numbers up to 32 are errors.
+        if result.0 as usize <= 32 {
+            self.tray.notify(
+                "Could not open the page",
+                &format!("Open {address} instead."),
+            );
+        }
+    }
+
+    fn change_output(&self, output: Output) {
+        self.output.set(output);
+        if let Err(error) = config::save_output(&self.paths.config, output) {
+            self.complain("Could not save this setting", &error);
         }
     }
 
     fn open_menu(&self) {
-        match self.tray.show_menu() {
+        match self.tray.show_menu(self.output.get()) {
+            Ok(Some(Command::OpenPage)) => self.open_page(),
+            Ok(Some(Command::Output(output))) => self.change_output(output),
             Ok(Some(Command::Settings)) => {
                 if let Err(error) = Process::new("notepad.exe").arg(&self.paths.config).spawn() {
                     self.tray

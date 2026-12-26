@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <meta name="color-scheme" content="dark">
+  <title>typewriter</title>
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/page.css">
+  <script src="/page.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <strong>typewriter</strong>
+    <div id="labels" role="group" aria-label="Show text with these labels"></div>
+    <label title="Show text without the line breaks of the game">
+      <input type="checkbox" id="join"> Join lines
+    </label>
+    <button id="edit-links">Links</button>
+  </header>
+
+  <p id="offline" role="status" hidden>
+    typewriter is not running. This page connects again as soon as you start it.
+  </p>
+
+  <main>
+    <button id="older" hidden>Show older text</button>
+    <p id="empty" hidden></p>
+    <div id="lines"></div>
+  </main>
+
+  <button id="newest" hidden>New text ↓</button>
+
+  <div id="message" role="status" hidden>
+    <span></span>
+    <button>Undo</button>
+  </div>
+
+  <dialog id="links">
+    <form method="dialog">
+      <h2>Links</h2>
+      <p>These appear next to each text. <code>{text}</code> in the address is replaced with the text.</p>
+      <div id="link-rows"></div>
+      <button type="button" id="add-link">Add a link</button>
+      <p id="link-error" role="alert"></p>
+      <footer>
+        <button type="button" id="cancel-links">Cancel</button>
+        <button type="submit" class="main">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <template id="line">
+    <article>
+      <div class="text"></div>
+      <footer>
+        <span class="label"></span>
+        <button data-action="copy">Copy</button>
+        <span class="links"></span>
+        <button data-action="edit">Edit</button>
+        <button data-action="delete">Delete</button>
+        <time></time>
+      </footer>
+    </article>
+  </template>
+
+  <template id="session">
+    <h2>
+      <span class="game"></span>
+      <time></time>
+      <button data-action="delete-session">Delete all</button>
+    </h2>
+  </template>
+
+  <template id="link-row">
+    <div class="link-row">
+      <input name="name" placeholder="Name" aria-label="Name" required>
+      <input name="url" placeholder="https://example.com/?q={text}" aria-label="Address" required pattern="https?://.+" title="An address that starts with https://">
+      <button type="button" aria-label="Remove">✕</button>
+    </div>
+  </template>
+</body>
+</html>

@@ -7,26 +7,32 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, ensure};
-use image::RgbaImage;
 use typewriter::ocr::{self, Language, ScreenAi};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 
+use crate::overlay::Selection;
+
 /// Posted to the window for every result. Pass its `lparam` to [`take_report`].
 pub const WM_REPORT: u32 = WM_APP + 1;
 
-/// The recognized text, which is empty if there was none.
-pub type Report = Result<String>;
+pub struct Grab {
+    /// Empty if there was no text in the picture.
+    pub text: String,
+    pub game: Option<String>,
+}
+
+pub type Report = Result<Grab>;
 
 pub struct Reader {
-    pictures: Sender<RgbaImage>,
+    selections: Sender<Selection>,
 }
 
 impl Reader {
     pub fn start(screen_ai: PathBuf, language: Language, window: HWND) -> Self {
-        let (pictures, queue) = mpsc::channel::<RgbaImage>();
+        let (selections, queue) = mpsc::channel::<Selection>();
         // Window handles are plain numbers that any thread may post to.
         let window = window.0 as isize;
         thread::spawn(move || {
@@ -34,20 +40,20 @@ impl Reader {
             if let Err(error) = &engine {
                 report(window, Err(anyhow!("{error:#}")));
             }
-            for picture in queue {
+            for Selection { picture, game } in queue {
                 let result = match &mut engine {
                     Ok(engine) => ocr::read(engine, &picture, language),
                     Err(error) => Err(anyhow!("{error:#}")),
                 };
-                report(window, result);
+                report(window, result.map(|text| Grab { text, game }));
             }
         });
-        Self { pictures }
+        Self { selections }
     }
 
-    pub fn read(&self, picture: RgbaImage) {
+    pub fn read(&self, selection: Selection) {
         // This only fails if the thread has crashed.
-        let _ = self.pictures.send(picture);
+        let _ = self.selections.send(selection);
     }
 }
 
