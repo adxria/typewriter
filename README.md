@@ -1,4 +1,9 @@
-# typewriter
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="typewriter" width="320">
+  </picture>
+</h1>
 
 Grab text from any game window and read it in your browser, where a dictionary
 extension such as [Yomitan](https://yomitan.wiki) can explain every word.
