@@ -8,13 +8,13 @@ open.
 POST http://127.0.0.1:7373/api/lines
 Content-Type: application/json
 
-{"text": "鍵を拾った。", "label": "inventory", "game": "RESIDENT EVIL 3"}
+{"text": "鍵を拾った。", "tab": "item", "game": "RESIDENT EVIL 3"}
 ```
 
 | Field   | Needed | Meaning                                                               |
 | ------- | ------ | --------------------------------------------------------------------- |
 | `text`  | yes    | The text. Use `\n` for line breaks.                                   |
-| `label` | no     | The kind of text, such as `cutscene`. The page can hide labels.       |
+| `tab`   | no     | The id of the tab that the text belongs to, see below.                |
 | `game`  | no     | The name of the game, which is its category on the page.              |
 
 The body must be JSON in UTF-8, up to 256 KB. The number 7373 can be changed in
@@ -29,6 +29,49 @@ the settings of typewriter, so let the user change it in your mod too.
 | 500    | The text could not be saved.                                        |
 
 If the connection is refused, typewriter is not running.
+
+## Tabs
+
+Every game has its own tabs on the page, such as subtitles and notes. Your mod
+decides which ones there are. Send the whole list each time the game starts:
+
+```
+PUT http://127.0.0.1:7373/api/tabs
+Content-Type: application/json
+
+{
+  "game": "RESIDENT EVIL 3",
+  "tabs": [
+    {"id": "subtitle", "name": "Subtitles"},
+    {"id": "note", "name": "Notes"},
+    {"id": "item", "name": "Items"}
+  ]
+}
+```
+
+The page shows the tabs in this order, between two of its own: All, and OCR for
+text that the user has grabbed from the screen. Each text says with the `id` where
+it belongs. Users only see the `name`.
+
+The answer is 204, or 400 if something is wrong, such as two tabs with the same id
+or name. The body says what it is.
+
+typewriter keeps the list, so sending it again changes nothing. If typewriter is
+not running yet, send the list before the first text that arrives.
+
+To change the tabs in a new version of your mod, change the list:
+
+- With a new order, a new name or another tab, saved texts stay in their tabs.
+- If a tab is gone from the list, it stays on the page while it has texts. The page
+  tells the user, who can move them to another tab.
+- A new `id` makes it a different tab, so the same happens to the old one. Change
+  only the `name` if you can.
+
+If several kinds of text belong in one tab, send them with the same id.
+
+Without a list, a tab appears for each `tab` that your texts name, and the page
+shows the id as its name. Text without a `tab` is shown with the text that the user
+has grabbed.
 
 ## Tips
 
@@ -46,7 +89,7 @@ If the connection is refused, typewriter is not running.
 Save this as `text.json` in UTF-8:
 
 ```json
-{"text": "助けて！\n誰か…", "label": "cutscene"}
+{"text": "助けて！\n誰か…", "tab": "Subtitles", "game": "Test"}
 ```
 
 Then run this in the same folder:

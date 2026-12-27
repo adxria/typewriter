@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { app, labelOf, type Line } from "../lib/app.svelte";
+  import { app, categoryOf, tabOf, type Line } from "../lib/app.svelte";
   import { options } from "../lib/options.svelte";
   import { joinLines, separator, split } from "../lib/text";
   import Icon from "./Icon.svelte";
@@ -45,6 +45,10 @@
     }
   }
 
+  const category = $derived(categoryOf(line));
+  const tab = $derived(tabOf(line));
+  const tabName = $derived(app.tabs(category).find(({ id }) => id === tab)?.name ?? "");
+
   const items = (): Item[] => [
     { label: "Copy", run: copy },
     ...app.settings.links.map(({ name, url }) => ({
@@ -52,6 +56,9 @@
       href: url.replaceAll("{text}", () => encodeURIComponent(plain)),
     })),
     { label: "Edit", run: () => (isEditing = true) },
+    ...(app.targets(category, tab).length
+      ? [{ label: "Move to another tab", run: () => (app.moving = { ids: [line.id], category, tab }) }]
+      : []),
     { label: "Delete", run: () => app.remove([line.id]) },
   ];
 
@@ -116,7 +123,7 @@
     {:else}
       <button class="icon" title={isCopied ? "Copied" : "Copy"} onclick={copy}><Icon name={isCopied ? "done" : "copy"} /></button>
     {/if}
-    <Menu {items} info={[full.format(line.time), labelOf(line)].filter(Boolean).join(", ")} />
+    <Menu {items} info={() => [full.format(line.time), tabName].filter(Boolean).join(", ")} />
   </div>
 </article>
 

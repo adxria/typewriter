@@ -13,7 +13,7 @@
     /** Only asked for when the menu opens. */
     items: () => Item[];
     /** Shown below the items. */
-    info?: string;
+    info?: () => string;
   }
   let { items, info }: Props = $props();
 
@@ -67,7 +67,7 @@
         </button>
       {/if}
     {/each}
-    {#if info}<p>{info}</p>{/if}
+    {#if info}<p>{info()}</p>{/if}
   </div>
 {/if}
 

@@ -40,6 +40,8 @@ kept in `data` too.
   and delete text there, or open it in a translator or a chat with an AI.
 - **Read at your own pace.** New text never moves the page, and each category
   opens where you stopped reading.
+- **Press A and D** to switch between the tabs of a game, such as subtitles and
+  notes. Its mod decides which ones there are.
 - **Press /** to search, regardless of hiragana, katakana or character width.
 - **Choose how the text looks**: its font, size, line spacing and line length, and
   whether it runs horizontally or vertically.

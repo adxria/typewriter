@@ -1,4 +1,5 @@
 import { places } from "./places.svelte";
+import { load, save } from "./storage";
 import { searchable } from "./text";
 
 export interface Line {
@@ -6,8 +7,31 @@ export interface Line {
   /** Milliseconds since 1970. */
   time: number;
   text: string;
-  label?: string;
+  /** The id of its tab. Text that the user has grabbed has none. */
+  tab?: string;
   game?: string;
+}
+
+/** The tabs of a game, as its mod has sent them. */
+interface Mod {
+  listed: { id: string; name: string }[];
+  /** Tabs that the mod had before. */
+  old: { id: string; name: string }[];
+}
+
+export interface Tab {
+  id: string | null;
+  name: string;
+  /** The mod no longer lists this tab, but there is still text in it. */
+  isOld: boolean;
+}
+
+/** Texts that the user wants to move to another category, or to another tab if
+ * this says which tab they are in. */
+export interface Moving {
+  ids: number[];
+  category: string;
+  tab?: string;
 }
 
 export interface Link {
@@ -26,7 +50,9 @@ export interface Settings {
 }
 
 type Change =
-  | { type: "all" | "change"; lines: Line[] }
+  | { type: "all"; lines: Line[]; tabs: Record<string, Mod> }
+  | { type: "tabs"; tabs: Record<string, Mod> }
+  | { type: "change"; lines: Line[] }
   | { type: "add"; line: Line; grabbed: boolean }
   | { type: "delete"; ids: number[] };
 
@@ -42,15 +68,21 @@ const NOT_RUNNING = "typewriter is not running";
 /** The category of text without one. */
 export const UNCATEGORIZED = "";
 
+/** The tab with every text of a category. */
+export const ALL = null;
+/** The tab with the text that the user has grabbed. */
+const OCR = "";
+
 /** After a longer break, new text starts a new session. */
 const SESSION_BREAK = 2 * 60 * 60 * 1000;
 
 export const categoryOf = (line: Line) => line.game ?? UNCATEGORIZED;
-export const labelOf = (line: Line) => line.label ?? "";
+export const tabOf = (line: Line) => line.tab ?? OCR;
 export const nameOf = (category: string) => category || "Uncategorized";
 
 /** The address says which category is shown, so that going back works. */
 export const addressOf = (category: string) => `#${new URLSearchParams({ category })}`;
+export const modAddressOf = (mod: string) => `#${new URLSearchParams({ mod })}`;
 
 const SETTINGS = "#settings";
 
@@ -69,8 +101,18 @@ class App {
   #address = $state(location.hash);
   /** The category that is shown, or null on the main page. */
   category = $derived(new URLSearchParams(this.#address.slice(1)).get("category"));
+  /** The game whose mod is shown. */
+  mod = $derived(new URLSearchParams(this.#address.slice(1)).get("mod"));
   isInSettings = $derived(this.#address === SETTINGS);
-  hiddenLabels = $state.raw(new Set<string>(JSON.parse(localStorage.getItem("hiddenLabels") ?? "[]")));
+  /** What the mods of each game have sent. */
+  mods = $state.raw<Record<string, Mod>>({});
+  /** The tab that was used last in each category. */
+  #lastTabs = $state.raw<Record<string, string | null>>(load("tabs", {}));
+  /** The tab that is shown. */
+  tab = $derived(this.category === null ? ALL : this.#tabIn(this.category));
+  /** Old tabs in each category that the user does not want to hear about. */
+  #ignored = $state.raw<Record<string, string[]>>(load("ignoredTabs", {}));
+  moving = $state.raw<Moving | null>(null);
   /** A problem with the connection. */
   notice = $state("");
   /** A mistake in the settings file. */
@@ -104,7 +146,7 @@ class App {
 
   /** The names that text can be moved to. */
   names = $derived(
-    [...new Set([...this.categories.keys(), this.settings.category])].filter((name) => name !== UNCATEGORIZED).sort(),
+    [...new Set([...this.categories.keys(), ...Object.keys(this.mods), this.settings.category])].filter((name) => name !== UNCATEGORIZED).sort(),
   );
 
   start() {
@@ -155,8 +197,12 @@ class App {
     switch (change.type) {
       case "all":
         places.reload(change.lines);
+        this.mods = change.tabs;
         this.lines = change.lines;
         this.isLoaded = true;
+        break;
+      case "tabs":
+        this.mods = change.tabs;
         break;
       case "add":
         this.lines = [...this.lines, change.line];
@@ -178,37 +224,94 @@ class App {
 
   /** The user has just asked for this text, so it must not stay unnoticed. */
   #announce(line: Line) {
-    this.showLabel(labelOf(line), true);
     const category = categoryOf(line);
-    if (category === this.category) return;
-    this.say(`New text in ${nameOf(category)}`, {
+    const isHere = category === this.category;
+    if (isHere && this.#isShown(line)) return;
+    this.say(`New text in ${isHere ? "OCR" : nameOf(category)}`, {
       label: "Open",
-      run: () => this.#go(addressOf(category)),
+      run: () => {
+        if (!this.#isShown(line)) this.showTab(category, tabOf(line));
+        this.#go(addressOf(category));
+      },
     });
   }
 
-  // ---- Labels ----
+  // ---- Tabs ----
 
-  /** Every label in a category, with "" for lines without one. */
-  labels(category: string): string[] {
-    const labels = [...new Set((this.categories.get(category) ?? []).map(labelOf))].sort();
-    // Without any labels there is nothing to filter.
-    return labels.join() === "" ? [] : labels;
+  /** The tabs of a category, or none if there is only text from the user. */
+  tabs(category: string): Tab[] {
+    const { listed = [], old = [] } = this.mods[category] ?? {};
+    const names = new Map(old.map(({ id, name }) => [id, name]));
+    const used = new Set((this.categories.get(category) ?? []).map(tabOf));
+    used.delete(OCR);
+    for (const { id } of listed) used.delete(id);
+    const tabs = listed.map((tab) => ({ ...tab, isOld: false }));
+    // Small mods do not send a list. Then there are no old tabs.
+    for (const id of [...used].sort()) tabs.push({ id, name: names.get(id) ?? id, isOld: listed.length > 0 });
+    if (!tabs.length) return [];
+    return [{ id: ALL, name: "All", isOld: false }, ...tabs, { id: OCR, name: "OCR", isOld: false }];
   }
 
-  visibleLines(category: string): Line[] {
+  /** The tabs that text from this tab can be moved to. */
+  targets(category: string, tab: string) {
+    return this.tabs(category).flatMap(({ id, name, isOld }) => (id === ALL || id === tab || isOld ? [] : { id, name }));
+  }
+
+  #tabIn(category: string): string | null {
+    const tab = this.#lastTabs[category] ?? ALL;
+    // It may be gone by now.
+    return this.tabs(category).some(({ id }) => id === tab) ? tab : ALL;
+  }
+
+  #isShown(line: Line): boolean {
+    const tab = this.#tabIn(categoryOf(line));
+    return tab === ALL || tab === tabOf(line);
+  }
+
+  showTab(category: string, tab: string | null) {
+    this.#lastTabs = { ...this.#lastTabs, [category]: tab };
+    save("tabs", this.#lastTabs);
+  }
+
+  /** Shows the next tab, or an earlier one with -1. */
+  turnTab(step: number) {
+    if (this.category === null) return;
+    const tabs = this.tabs(this.category);
+    if (!tabs.length) return;
+    const index = tabs.findIndex(({ id }) => id === this.tab);
+    this.showTab(this.category, tabs[(index + step + tabs.length) % tabs.length].id);
+  }
+
+  linesIn(category: string, tab: string | null): Line[] {
     const lines = this.categories.get(category) ?? [];
-    const hidden = new Set(this.labels(category).filter((label) => this.hiddenLabels.has(label)));
-    return hidden.size ? lines.filter((line) => !hidden.has(labelOf(line))) : lines;
+    return tab === ALL ? lines : lines.filter((line) => tabOf(line) === tab);
   }
 
-  showLabel(label: string, isShown: boolean) {
-    if (this.hiddenLabels.has(label) === !isShown) return;
-    const hidden = new Set(this.hiddenLabels);
-    if (isShown) hidden.delete(label);
-    else hidden.add(label);
-    this.hiddenLabels = hidden;
-    localStorage.setItem("hiddenLabels", JSON.stringify([...hidden]));
+  /** Text counts as read after it was on the screen, in its own tab or in the
+   * one with everything. */
+  unread(category: string): Line[] {
+    const seen = places.seen(category, ALL);
+    return (this.categories.get(category) ?? []).filter(
+      (line) => line.id > seen && line.id > places.seen(category, tabOf(line)),
+    );
+  }
+
+  /** Old tabs with text that the user should know about. */
+  stuck(category: string): Tab[] {
+    const ignored = this.#ignored[category] ?? [];
+    return this.tabs(category).filter(({ id, isOld }) => isOld && !ignored.includes(id!));
+  }
+
+  ignoreStuck(category: string) {
+    const ids = this.tabs(category).filter(({ isOld }) => isOld);
+    this.#ignored = { ...this.#ignored, [category]: ids.map(({ id }) => id!) };
+    save("ignoredTabs", this.#ignored);
+  }
+
+  async forget(game: string) {
+    const error = await this.send("DELETE", "/api/tabs", game);
+    if (error) return this.say(`Could not remove it: ${error}`);
+    this.#go("#home");
   }
 
   // ---- Messages ----
@@ -253,9 +356,20 @@ class App {
     });
   }
 
+  async moveToTab(ids: number[], category: string, tab: string, before: string) {
+    const error = await this.send("POST", "/api/move", { ids, tab });
+    if (error) return this.say(`Could not move: ${error}`);
+    places.inheritTab(category, tab, before);
+    const name = this.tabs(category).find(({ id }) => id === tab)?.name ?? tab;
+    this.say(`Moved to ${name}`, {
+      label: "Undo",
+      run: () => this.moveToTab(ids, category, before, tab),
+    });
+  }
+
   /** Shows a line in its category. */
   open(line: Line) {
-    this.showLabel(labelOf(line), true);
+    if (!this.#isShown(line)) this.showTab(categoryOf(line), ALL);
     this.target = line.id;
     this.#go(addressOf(categoryOf(line)));
   }

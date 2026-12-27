@@ -1,13 +1,20 @@
 <script lang="ts">
-  import { app, nameOf, type Line } from "./lib/app.svelte";
+  import { addressOf, app, modAddressOf, nameOf, type Line } from "./lib/app.svelte";
   import { fontFamily, options, saveOptions } from "./lib/options.svelte";
   import Home from "./components/Home.svelte";
   import Icon from "./components/Icon.svelte";
   import Logo from "./components/Logo.svelte";
+  import ModPage from "./components/ModPage.svelte";
+  import MoveDialog from "./components/MoveDialog.svelte";
   import Reader from "./components/Reader.svelte";
   import Results from "./components/Results.svelte";
   import SettingsPage from "./components/SettingsPage.svelte";
+  import StuckTabs from "./components/StuckTabs.svelte";
+  import TabBar from "./components/TabBar.svelte";
   import TextPanel from "./components/TextPanel.svelte";
+
+  /** The padding of the header and the space around the tabs, in pixels. */
+  const SPACE = 120;
 
   let isSearching = $state(false);
   let isEverywhere = $state(false);
@@ -15,13 +22,37 @@
   let isTextOpen = $state(false);
 
   const category = $derived(app.category);
-  const title = $derived(app.isInSettings ? "Settings" : category === null ? "" : nameOf(category));
-  const labels = $derived(category === null ? [] : app.labels(category));
-  const isFiltered = $derived(labels.some((label) => app.hiddenLabels.has(label)));
+  const title = $derived.by(() => {
+    if (app.isInSettings) return "Settings";
+    if (app.mod !== null) return `Mod for ${app.mod}`;
+    return category === null ? "" : nameOf(category);
+  });
+  const tabs = $derived(category === null ? [] : app.tabs(category));
+
+  const hasTabs = $derived(tabs.length > 0 && !isSearching);
+  let header: HTMLElement;
+  let width = $state(0);
+  /** The tabs have their own row if there is no space beside the title. */
+  let isStacked = $state(false);
+
+  $effect(() => {
+    tabs;
+    title;
+    width;
+    if (!hasTabs) return;
+    const nav = header.querySelector("nav")!;
+    const name = header.querySelector(".back span")!;
+    const size = (element: Element) => element.getBoundingClientRect().width;
+    // All of this is the same in both layouts, so they cannot alternate.
+    const start = size(header.querySelector(".start")!) - name.clientWidth + name.scrollWidth;
+    const tabsWidth = nav.lastElementChild!.getBoundingClientRect().right - nav.firstElementChild!.getBoundingClientRect().left;
+    isStacked = start + tabsWidth + size(header.querySelector(".tools")!) + SPACE > width;
+  });
 
   // Choosing something else ends the search.
   $effect(() => {
     category;
+    app.mod;
     app.isInSettings;
     closeSearch();
   });
@@ -50,18 +81,39 @@
       if (!document.querySelector(":popover-open")) closeSearch();
       return;
     }
-    if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || app.isInSettings) return;
-    if ((event.target as HTMLElement).closest("input, textarea, select, dialog")) return;
-    event.preventDefault();
-    openSearch();
+    if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || app.isInSettings || app.mod !== null) return;
+    if ((event.target as HTMLElement).closest("input, textarea, select, dialog, [popover]")) return;
+    if (event.key === "/") {
+      event.preventDefault();
+      openSearch();
+    } else if (!isSearching && !event.shiftKey && !event.repeat) {
+      // The place on the keyboard counts, whatever language it is set to.
+      if (event.code === "KeyA") app.turnTab(-1);
+      else if (event.code === "KeyD") app.turnTab(1);
+    }
   }
 </script>
 
 <svelte:head><title>{title || "typewriter"}</title></svelte:head>
 <svelte:window {onkeydown} />
 
-<header>
-  <a class="logo" href="#home" aria-label="typewriter, all categories"><Logo /></a>
+<header bind:this={header} bind:clientWidth={width} class={{ tabbed: hasTabs, stacked: hasTabs && isStacked }}>
+  <div class="start">
+    <a class="logo" href="#home" aria-label="typewriter, all categories"><Logo /></a>
+    {#if app.isInSettings}
+      <h1>
+        <button class="back" onclick={() => app.closeSettings()} title="Back"><Icon name="back" /><span>{title}</span></button>
+      </h1>
+    {:else if app.mod !== null}
+      <h1>
+        <a class="back" href={addressOf(app.mod)} title="Back to the texts"><Icon name="back" /><span>{title}</span></a>
+      </h1>
+    {:else if category !== null && !isSearching}
+      <h1>
+        <a class="back" href="#home" title="All categories"><Icon name="back" /><span>{title}</span></a>
+      </h1>
+    {/if}
+  </div>
   {#if isSearching}
     <!-- svelte-ignore a11y_autofocus -->
     <input type="search" placeholder="Search your texts" aria-label="Search your texts" autofocus bind:value={query} />
@@ -69,38 +121,12 @@
       <label><input type="checkbox" bind:checked={isEverywhere} /> All categories</label>
     {/if}
     <button class="icon" onclick={closeSearch} title="Close the search"><Icon name="close" /></button>
-  {:else if app.isInSettings}
-    <h1>
-      <button class="back" onclick={() => app.closeSettings()} title="Back"><Icon name="back" /><span>{title}</span></button>
-    </h1>
-  {:else}
-    {#if category !== null}
-      <h1>
-        <a class="back" href="#home" title="All categories"><Icon name="back" /><span>{title}</span></a>
-      </h1>
-    {/if}
+  {:else if !app.isInSettings && app.mod === null}
+    {#if category !== null && hasTabs}<TabBar {category} {tabs} />{/if}
     <div class="tools">
       <button class="icon" onclick={openSearch} title="Search (/)"><Icon name="search" /></button>
-      {#if labels.length}
-        <button
-          class={{ icon: true, active: isFiltered }}
-          popovertarget="filter"
-          title={isFiltered ? "Filter: some text is hidden" : "Filter"}
-        >
-          <Icon name="filter" />
-        </button>
-        <div id="filter" popover>
-          {#each labels as label (label)}
-            <label>
-              <input
-                type="checkbox"
-                checked={!app.hiddenLabels.has(label)}
-                onchange={(event) => app.showLabel(label, event.currentTarget.checked)}
-              />
-              {label || "No label"}
-            </label>
-          {/each}
-        </div>
+      {#if category !== null && app.mods[category]}
+        <a class="icon" href={modAddressOf(category)} title="Mod for this game"><Icon name="mod" /></a>
       {/if}
       <button class="icon" onclick={() => (isTextOpen = !isTextOpen)} aria-expanded={isTextOpen} title="Text options">
         <Icon name="text" />
@@ -129,15 +155,20 @@
         <Results {query} category={isEverywhere ? null : category} onopen={openResult} />
       {:else if app.isInSettings}
         {#if app.settings.port}<SettingsPage />{/if}
+      {:else if app.mod !== null}
+        <ModPage game={app.mod} />
       {:else if category === null}
         <Home />
       {:else}
-        {#key category}<Reader {category} />{/key}
+        <StuckTabs {category} />
+        {#key `${category}\n${app.tab}`}<Reader {category} tab={app.tab} />{/key}
       {/if}
     {/if}
   </div>
-  {#if isTextOpen && !app.isInSettings}<TextPanel onclose={() => (isTextOpen = false)} />{/if}
+  {#if isTextOpen && !app.isInSettings && app.mod === null}<TextPanel onclose={() => (isTextOpen = false)} />{/if}
 </div>
+
+{#if app.moving}<MoveDialog {...app.moving} />{/if}
 
 {#if app.message}
   {const { text, action } = $derived(app.message)}
@@ -166,6 +197,34 @@
     height: 5rem;
     padding: 0 1.5rem 0 2rem;
     user-select: none;
+  }
+
+  /* The tabs are in the middle of the window, unless a long title needs the space. */
+  .tabbed {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  }
+
+  .stacked {
+    grid-template-rows: 5rem auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+    height: auto;
+  }
+
+  .stacked > :global(nav) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    padding-bottom: 0.75rem;
+  }
+
+  .start {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    justify-self: start;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .logo {
@@ -208,10 +267,6 @@
     margin-left: auto;
   }
 
-  .active {
-    color: var(--new);
-  }
-
   input[type="search"] {
     flex: 1;
     max-width: 34rem;
@@ -228,19 +283,6 @@
 
   header > .icon {
     margin-left: auto;
-  }
-
-  #filter {
-    inset: 4.4rem 1.5rem auto auto;
-    padding: 0.5rem;
-  }
-
-  #filter label {
-    display: flex;
-    gap: 0.6rem;
-    align-items: center;
-    padding: 0.4rem 0.75rem 0.4rem 0.5rem;
-    cursor: pointer;
   }
 
   .notice {

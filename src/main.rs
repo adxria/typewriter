@@ -247,7 +247,7 @@ impl App {
         if output.to_page() {
             let line = NewLine {
                 text,
-                label: None,
+                tab: None,
                 game: Some(category),
             };
             if let Err(error) = self.history.add(line, Source::Grab) {

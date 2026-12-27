@@ -1,21 +1,19 @@
 <script lang="ts">
   import { addressOf, app, nameOf, NO_SHORTCUT, UNCATEGORIZED } from "../lib/app.svelte";
-  import { places } from "../lib/places.svelte";
 
   const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
   const cards = $derived.by(() => {
-    const names = new Set(app.categories.keys());
+    const names = new Set([...app.categories.keys(), ...Object.keys(app.mods)]);
     // This one may not have any text yet.
     if (app.settings.output !== "clipboard" && app.lines.length) names.add(app.settings.category);
     return [...names]
       .map((category) => {
         const lines = app.categories.get(category) ?? [];
-        const seen = places.seen(category);
         return {
           category,
           count: lines.length,
-          unread: app.visibleLines(category).filter(({ id }) => id > seen).length,
+          unread: app.unread(category).length,
           last: lines.at(-1)?.time ?? 0,
         };
       })

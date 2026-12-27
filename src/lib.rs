@@ -4,5 +4,6 @@ pub mod ocr;
 pub mod server;
 pub mod shortcut;
 mod steam;
+pub mod tabs;
 #[cfg(test)]
 mod test_folder;

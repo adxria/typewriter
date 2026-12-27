@@ -1,15 +1,14 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { on } from "svelte/events";
-  import { app, findSessions, nameOf, NO_SHORTCUT, type Line } from "../lib/app.svelte";
+  import { ALL, app, findSessions, nameOf, NO_SHORTCUT, tabOf, type Line } from "../lib/app.svelte";
   import { fontFamily, options } from "../lib/options.svelte";
   import { places, type Place } from "../lib/places.svelte";
-  import CategoryDialog from "./CategoryDialog.svelte";
   import Icon from "./Icon.svelte";
   import LineView from "./LineView.svelte";
   import Menu from "./Menu.svelte";
 
-  let { category }: { category: string } = $props();
+  let { category, tab }: { category: string; tab: string | null } = $props();
 
   /** Only the lines around the reading position are on the page, so that it
    * stays fast. This many are added at a time. */
@@ -23,7 +22,7 @@
   let width = $state(0);
   let height = $state(0);
 
-  const lines = $derived(app.visibleLines(category));
+  const lines = $derived(app.linesIn(category, tab));
   const sessions = $derived(findSessions(app.categories.get(category) ?? []));
 
   /** The first and last number on the page. */
@@ -44,8 +43,7 @@
   let pointed = $state<number | null>(null);
   const isFocusing = $derived(options.isFocused && shown.some(({ id }) => id === pointed));
 
-  const seen = $derived(places.seen(category));
-  const unread = $derived(lines.filter(({ id }) => id > seen));
+  const unread = $derived(tab === ALL ? app.unread(category) : app.unread(category).filter((line) => tabOf(line) === tab));
   /** New text starts at this line. */
   let mark = $state<number | null>(null);
   let isAtEnd = $state(true);
@@ -55,19 +53,17 @@
   const newest = untrack(() => lines.at(-1)?.id ?? 0);
   const hasArrived = $derived((unread.at(-1)?.id ?? 0) > newest);
 
-  let moving = $state.raw<number[] | null>(null);
-
   untrack(() => {
     const first = unread[0]?.id;
     if (first !== lines[0]?.id) mark = first ?? null;
     if (app.target !== null) {
-      before = { place: places.place(category) };
+      before = { place: places.place(category, tab) };
       isPeeking = true;
       target = app.target;
       app.target = null;
       goTo({ line: target, offset: innerHeight / 4 });
     } else {
-      goTo(places.place(category));
+      goTo(places.place(category, tab));
     }
   });
 
@@ -146,7 +142,7 @@
     if (!isPeeking) {
       // Nobody reads a page that is in the background.
       const last = document.hidden ? 0 : idOf(all[Math.max(next - 1, 0)]);
-      places.set(category, place, Math.max(seen, last));
+      places.set(category, tab, { place, seen: Math.max(places.seen(category, tab), last) });
     }
     isNext = next < all.length && idOf(all[next]) === unread[0]?.id;
     if (mark === null || !hadUnread) mark = unread[0]?.id ?? mark;
@@ -286,11 +282,20 @@
 
   onMount(focus);
 
-  /** Without the lines that a filter hides. */
+  /** Only the lines in this tab. */
   const idsOf = (session: Line) => lines.map(({ id }) => id).filter((id) => sessions.get(id) === session);
 
+  function menuOf(session: Line) {
+    const items = [{ label: "Move to a category", run: () => (app.moving = { ids: idsOf(session), category }) }];
+    // Moving everything together would mix up the tabs.
+    if (tab !== ALL && app.targets(category, tab).length) {
+      items.push({ label: "Move to another tab", run: () => (app.moving = { ids: idsOf(session), category, tab }) });
+    }
+    return [...items, { label: "Delete all of this", run: () => app.remove(idsOf(session)) }];
+  }
+
   const emptyText = $derived.by(() => {
-    if (app.categories.get(category)?.length) return "All text here is hidden. Choose what to show with the filter above.";
+    if (tab) return "There is no text in this tab yet.";
     if (app.settings.category !== category || app.settings.output === "clipboard") return "There is no text here yet.";
     if (app.settings.shortcut === NO_SHORTCUT) return "There is no text here yet. The shortcut is turned off in the settings.";
     return `There is no text here yet. Press ${app.settings.shortcut} in the game and drag a box over some text.`;
@@ -317,12 +322,7 @@
       {#if index ? sessions.get(shown[index - 1].id) !== session : from === 0}
         <h2 class="row">
           <span>{day.format(session.time)}</span>
-          <Menu
-            items={() => [
-              { label: "Move to a category", run: () => (moving = idsOf(session)) },
-              { label: "Delete all of this", run: () => app.remove(idsOf(session)) },
-            ]}
-          />
+          <Menu items={() => menuOf(session)} />
         </h2>
       {/if}
       {#if line.id === mark}<p class="row mark"><span>New</span></p>{/if}
@@ -344,16 +344,6 @@
     <button class="jump" onclick={showEnd} title="Go to the end"><Icon name="end" /></button>
   {/if}
 </div>
-
-{#if moving}
-  <CategoryDialog
-    name={category}
-    onclose={(name) => {
-      if (name !== null && name !== category && moving) app.move(moving, name, category);
-      moving = null;
-    }}
-  />
-{/if}
 
 <style>
   /* The position is kept by hand, in both directions. */

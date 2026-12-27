@@ -27,6 +27,7 @@ use crate::{
     history::{History, NewLine, Source},
     shortcut::Shortcut,
     steam,
+    tabs::Shape,
 };
 
 const MAX_BODY: u64 = 256 * 1024;
@@ -78,10 +79,12 @@ struct NewText {
     text: String,
 }
 
+/// What is left out stays the same.
 #[derive(Deserialize)]
 struct Move {
     ids: Vec<u64>,
-    game: String,
+    game: Option<String>,
+    tab: Option<String>,
 }
 
 struct Reply {
@@ -259,8 +262,19 @@ impl Page {
                 Ok(Reply::done())
             }
             (Method::Post, "/api/move") => {
-                let Move { ids, game } = read_json(request)?;
-                self.history.move_to(&ids, &game)?;
+                let Move { ids, game, tab } = read_json(request)?;
+                self.history
+                    .move_to(&ids, game.as_deref(), tab.as_deref())?;
+                Ok(Reply::done())
+            }
+            (Method::Put, "/api/tabs") => {
+                let shape: Shape = read_json(request)?;
+                self.history.shape(shape)?;
+                Ok(Reply::done())
+            }
+            (Method::Delete, "/api/tabs") => {
+                let game: String = read_json(request)?;
+                self.history.forget(&game)?;
                 Ok(Reply::done())
             }
             (Method::Put, _) if let Some(id) = line.and_then(|id| id.parse().ok()) => {
@@ -484,7 +498,7 @@ mod tests {
         }
     }
 
-    const NEW: &str = r#"{"text":"鍵を拾った","label":"cutscene"}"#;
+    const NEW: &str = r#"{"text":"鍵を拾った","tab":"cutscene"}"#;
 
     #[test]
     fn saves_text_from_mods() {
@@ -498,7 +512,8 @@ mod tests {
             ("", 400),
             ("{}", 400),
             (r#"{"text":" "}"#, 400),
-            (r#"{"text":"a","lable":"b"}"#, 400),
+            (r#"{"text":"a","tap":"b"}"#, 400),
+            (r#"{"text":"a","tab":"b","label":"b"}"#, 400),
             (&format!(r#"{{"text":"{}"}}"#, "a".repeat(300_000)), 413),
         ] {
             assert_eq!(app.send("POST /api/lines", "", body).0, expected);
@@ -519,7 +534,12 @@ mod tests {
             format!("Host: example.com:{port}\r\n"),
             format!("Host: example.com:{port}\r\nOrigin: http://example.com:{port}\r\n"),
         ] {
-            for request in ["POST /api/lines", "GET /api/events", "GET /api/settings"] {
+            for request in [
+                "POST /api/lines",
+                "PUT /api/tabs",
+                "GET /api/events",
+                "GET /api/settings",
+            ] {
                 assert_eq!(app.send(request, &headers, NEW).0, 403, "{headers}");
             }
         }
@@ -541,10 +561,39 @@ mod tests {
         let to = r#"{"ids":[1],"game":"バイオ"}"#;
         assert_eq!(app.send("POST /api/move", "", to).0, 204);
         assert!(app.saved().contains(r#""game":"バイオ""#));
+        let to = r#"{"ids":[1],"tab":"note"}"#;
+        assert_eq!(app.send("POST /api/move", "", to).0, 204);
+        assert!(app.saved().contains(r#""tab":"note","game":"バイオ""#));
         assert_eq!(app.send("POST /api/delete", "", "[1]").0, 204);
         assert_eq!(app.saved(), "");
         assert_eq!(app.send("POST /api/restore", "", "[1]").0, 204);
-        assert!(app.saved().contains(r#""label":"cutscene""#));
+        assert!(app.saved().contains(r#""tab":"note""#));
+    }
+
+    #[test]
+    fn accepts_the_label_of_older_mods() {
+        let app = App::start();
+        let body = r#"{"text":"鍵","label":"note"}"#;
+        assert_eq!(app.send("POST /api/lines", "", body).0, 201);
+        assert!(app.saved().contains(r#""tab":"note""#));
+    }
+
+    #[test]
+    fn saves_the_tabs_of_mods() {
+        let app = App::start();
+        let good = r#"{"game":"バイオ","tabs":[{"id":"note","name":"Notes"}]}"#;
+        assert_eq!(app.send("PUT /api/tabs", "", good).0, 204);
+        let file = app.folder.path.join("tabs.json");
+        assert!(fs::read_to_string(&file).unwrap().contains("バイオ"));
+
+        let twice = r#"{"game":"バイオ","tabs":[{"id":"a","name":"A"},{"id":"a","name":"B"}]}"#;
+        let (status, answer) = app.send("PUT /api/tabs", "", twice);
+        assert_eq!(status, 400);
+        assert!(answer.ends_with("two tabs have the id a"), "{answer}");
+        assert_eq!(app.send("PUT /api/tabs", "", r#"{"game":"a"}"#).0, 400);
+
+        assert_eq!(app.send("DELETE /api/tabs", "", r#""バイオ""#).0, 204);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
     }
 
     #[test]
@@ -651,7 +700,7 @@ mod tests {
                 .find(|line| line.starts_with("data: "))
                 .unwrap()
         };
-        assert!(next().contains(r#"{"type":"all","lines":[]}"#));
+        assert!(next().contains(r#"{"type":"all","lines":[],"tabs":{}}"#));
         app.send("POST /api/lines", "", NEW);
         let added = next();
         assert!(added.contains("鍵を拾った") && added.contains(r#""grabbed":false"#));

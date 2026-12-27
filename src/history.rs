@@ -15,14 +15,18 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::tabs::{self, AllTabs, Shape};
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub id: u64,
     /// Milliseconds since 1970.
     pub time: u64,
     pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
+    /// The id of the tab that the text belongs to. Text that the user has grabbed
+    /// has none. Version 0.1 called this a label.
+    #[serde(default, alias = "label", skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
     /// The category. Mods send the name of the game, and the user can choose any
     /// name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -34,7 +38,8 @@ pub struct Line {
 #[serde(deny_unknown_fields)]
 pub struct NewLine {
     pub text: String,
-    pub label: Option<String>,
+    #[serde(alias = "label")]
+    pub tab: Option<String>,
     pub game: Option<String>,
 }
 
@@ -51,6 +56,7 @@ pub enum Source {
 enum Event<'a> {
     All {
         lines: &'a [Line],
+        tabs: &'a AllTabs,
     },
     Add {
         line: &'a Line,
@@ -63,10 +69,16 @@ enum Event<'a> {
     Delete {
         ids: &'a [u64],
     },
+    /// A mod has different tabs now.
+    Tabs {
+        tabs: &'a AllTabs,
+    },
 }
 
 pub struct History {
     path: PathBuf,
+    /// The file with the tabs, next to the history.
+    tabs: PathBuf,
     state: Mutex<State>,
 }
 
@@ -75,6 +87,7 @@ struct State {
     lines: Vec<Line>,
     /// Deleted lines can be restored until the app is closed.
     deleted: Vec<Line>,
+    tabs: AllTabs,
     next_id: u64,
     /// Saving a line has failed, so the file may end with half of it.
     has_partial_line: bool,
@@ -85,13 +98,16 @@ impl History {
     pub fn open(path: PathBuf) -> Result<Self> {
         let lines = load(&path).with_context(|| format!("could not open {}", path.display()))?;
         let next_id = lines.iter().map(|line| line.id).max().unwrap_or(0) + 1;
+        let tabs = path.with_file_name("tabs.json");
         Ok(Self {
-            path,
             state: Mutex::new(State {
                 lines,
+                tabs: tabs::load(&tabs),
                 next_id,
                 ..State::default()
             }),
+            path,
+            tabs,
         })
     }
 
@@ -105,7 +121,7 @@ impl History {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |time| time.as_millis() as u64),
             text,
-            label: new.label.as_deref().and_then(clean_name),
+            tab: new.tab.as_deref().and_then(clean_name),
             game: new.game.as_deref().and_then(clean_name),
         };
         if state.has_partial_line {
@@ -140,13 +156,19 @@ impl History {
         Ok(true)
     }
 
-    /// Without a name, the lines have no category afterwards.
-    pub fn move_to(&self, ids: &[u64], category: &str) -> Result<()> {
+    /// Changes the category, the tab or both. With an empty name, the lines have
+    /// none afterwards.
+    pub fn move_to(&self, ids: &[u64], category: Option<&str>, tab: Option<&str>) -> Result<()> {
         let mut state = self.lock();
         let mut lines = state.lines.clone();
         let mut moved = Vec::new();
         for line in lines.iter_mut().filter(|line| ids.contains(&line.id)) {
-            line.game = clean_name(category);
+            if let Some(category) = category {
+                line.game = clean_name(category);
+            }
+            if let Some(tab) = tab {
+                line.tab = clean_name(tab);
+            }
             moved.push(line.clone());
         }
         self.save(&mut state, lines)?;
@@ -176,12 +198,43 @@ impl History {
         Ok(())
     }
 
+    /// Uses the tabs that a mod has sent for its game.
+    pub fn shape(&self, shape: Shape) -> Result<()> {
+        let Shape { game, tabs } = shape.check()?;
+        self.change_tabs(|all| {
+            let new = all.get(&game).cloned().unwrap_or_default().replaced(tabs);
+            all.insert(game, new);
+        })
+    }
+
+    /// Forgets a game and its tabs, until its mod sends them again. Its texts
+    /// stay.
+    pub fn forget(&self, game: &str) -> Result<()> {
+        self.change_tabs(|all| {
+            all.remove(game);
+        })
+    }
+
+    fn change_tabs(&self, change: impl FnOnce(&mut AllTabs)) -> Result<()> {
+        let mut state = self.lock();
+        let mut tabs = state.tabs.clone();
+        change(&mut tabs);
+        if tabs == state.tabs {
+            return Ok(());
+        }
+        tabs::save(&self.tabs, &tabs).context("could not save the tabs")?;
+        state.publish(&Event::Tabs { tabs: &tabs });
+        state.tabs = tabs;
+        Ok(())
+    }
+
     /// Receives all lines first and then every change.
     pub fn listen(&self) -> Receiver<Arc<str>> {
         let (sender, receiver) = mpsc::channel();
         let mut state = self.lock();
         let _ = sender.send(to_json(&Event::All {
             lines: &state.lines,
+            tabs: &state.tabs,
         }));
         state.listeners.push(sender);
         receiver
@@ -229,8 +282,8 @@ fn clean(text: &str) -> String {
         .to_owned()
 }
 
-/// Labels and game names fit on one line.
-fn clean_name(name: &str) -> Option<String> {
+/// The names of games and tabs fit on one line.
+pub fn clean_name(name: &str) -> Option<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let name = clean(&name);
     (!name.is_empty()).then_some(name)
@@ -336,16 +389,16 @@ mod tests {
     }
 
     #[test]
-    fn cleans_labels() {
+    fn cleans_names() {
         let folder = TestFolder::new();
         let history = History::open(folder.path.join("history.jsonl")).unwrap();
         let line = NewLine {
             text: "text".to_owned(),
-            label: Some(" cut\nscene ".to_owned()),
+            tab: Some(" cut\nscene ".to_owned()),
             game: Some("  ".to_owned()),
         };
         let line = history.add(line, Source::Mod).unwrap();
-        assert_eq!(line.label.as_deref(), Some("cut scene"));
+        assert_eq!(line.tab.as_deref(), Some("cut scene"));
         assert_eq!(line.game, None);
     }
 
@@ -357,13 +410,63 @@ mod tests {
         for text in ["one", "two", "three"] {
             history.add(new(text), Source::Grab).unwrap();
         }
-        history.move_to(&[1, 3, 9], " RESIDENT  EVIL 3 ").unwrap();
-        history.move_to(&[3], "").unwrap();
+        history
+            .move_to(&[1, 3, 9], Some(" RESIDENT  EVIL 3 "), None)
+            .unwrap();
+        history.move_to(&[1, 2], None, Some("note")).unwrap();
+        history.move_to(&[3], Some(""), None).unwrap();
+        history.move_to(&[2], None, Some("")).unwrap();
 
         let history = History::open(path).unwrap();
         let state = history.lock();
         let games: Vec<_> = state.lines.iter().map(|it| it.game.as_deref()).collect();
         assert_eq!(games, [Some("RESIDENT EVIL 3"), None, None]);
+        let tabs: Vec<_> = state.lines.iter().map(|it| it.tab.as_deref()).collect();
+        assert_eq!(tabs, [Some("note"), None, None]);
+    }
+
+    #[test]
+    fn reads_labels_as_tabs() {
+        let folder = TestFolder::new();
+        let path = folder.path.join("history.jsonl");
+        fs::write(
+            &path,
+            "{\"id\":1,\"time\":0,\"text\":\"a\",\"label\":\"note\"}\n",
+        )
+        .unwrap();
+        let history = History::open(path.clone()).unwrap();
+        assert_eq!(history.lock().lines[0].tab.as_deref(), Some("note"));
+        history.edit(1, "b").unwrap();
+        assert!(
+            fs::read_to_string(path)
+                .unwrap()
+                .contains(r#""tab":"note""#)
+        );
+    }
+
+    #[test]
+    fn keeps_the_tabs_of_mods() {
+        let folder = TestFolder::new();
+        let path = folder.path.join("history.jsonl");
+        let history = History::open(path.clone()).unwrap();
+        let events = history.listen();
+        let shape = |id: &str| {
+            let json = format!(r#"{{"game":"Game","tabs":[{{"id":"{id}","name":"Notes"}}]}}"#);
+            serde_json::from_str::<Shape>(&json).unwrap()
+        };
+        for id in ["note", "note", "file"] {
+            history.shape(shape(id)).unwrap();
+        }
+        assert!(events.recv().unwrap().contains(r#""tabs":{}"#));
+        // The same tabs again are not worth mentioning.
+        assert_eq!(events.try_iter().count(), 2);
+
+        let history = History::open(path.clone()).unwrap();
+        let tabs = history.lock().tabs["Game"].clone();
+        assert_eq!((tabs.listed.len(), tabs.old.len()), (1, 1));
+        assert_eq!(tabs.old[0].id, "note");
+        history.forget("Game").unwrap();
+        assert!(History::open(path).unwrap().lock().tabs.is_empty());
     }
 
     #[test]
