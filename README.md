@@ -38,10 +38,14 @@ kept in `data` too.
   right-click cancels.
 - **Click the icon** to open the page and choose a category. You can edit, copy
   and delete text there, or open it in a translator or a chat with an AI.
-- **Choose at the top of the page** which category grabbed text goes to, for
-  example one for each game. Text from a game mod goes to the category of its
-  game by itself. A category with the name of an installed Steam game gets its
-  cover.
+- **Read at your own pace.** New text never moves the page, and each category
+  opens where you stopped reading.
+- **Press /** to search, regardless of hiragana, katakana or character width.
+- **Choose how the text looks**: its font, size and line spacing, and whether it
+  runs horizontally or vertically.
+- **Choose in the settings** which category grabbed text goes to, for example one
+  for each game. Text from a game mod goes to the category of its game by itself.
+  A category with the name of an installed Steam game gets its cover.
 - **Right-click the icon** to choose whether text goes to the page, the clipboard
   or both, and to open the settings, such as the shortcut and the language. They
   are on the page too.
@@ -61,13 +65,19 @@ that website with the text. Other computers and websites cannot open the page.
 
 ## Build
 
-You need [Rust](https://rustup.rs).
+You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org). The page is
+part of the program, so build it first.
 
 ```
+cd ui
+npm ci
+npm run build
+cd ..
 cargo build --release
 ```
 
 ## License
 
 [MIT](LICENSE). Screen AI belongs to Google, has its own license and was made for
-Chrome, so a future version may stop working here.
+Chrome, so a future version may stop working here. The logo is set in Special
+Elite by Astigmatic (Apache License 2.0).

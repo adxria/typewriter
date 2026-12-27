@@ -40,7 +40,7 @@ pub struct NewLine {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Source {
-    /// The user is waiting for this text, so the page scrolls to it.
+    /// The user is waiting for this text, so the page always mentions it.
     Grab,
     Mod,
 }

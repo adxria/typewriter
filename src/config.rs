@@ -33,7 +33,7 @@ language = "ja"
 output = "both"
 
 # The category for text that you grab, for example the name of a game. "" leaves
-# it without one. The top of the page changes this too.
+# it without one.
 category = ""
 
 # The page is at http://127.0.0.1:7373. Change the number if another program

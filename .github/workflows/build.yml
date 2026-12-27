@@ -17,6 +17,18 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      # The page becomes a part of the program, so it comes first.
+      - run: npm ci
+        working-directory: ui
+      - run: npm run check
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
       - run: rustup update stable --no-self-update
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings

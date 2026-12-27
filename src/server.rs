@@ -209,9 +209,13 @@ impl Page {
     fn answer(&self, method: &Method, path: &str, request: &mut Request) -> Result<Reply, Reply> {
         let line = path.strip_prefix("/api/lines/");
         match (method, path) {
-            (Method::Get, "/") => Ok(Reply::new(HTML, include_bytes!("../page/index.html"))),
-            (Method::Get, "/page.css") => Ok(Reply::new(CSS, include_bytes!("../page/page.css"))),
-            (Method::Get, "/page.js") => Ok(Reply::new(SCRIPT, include_bytes!("../page/page.js"))),
+            (Method::Get, "/") => Ok(Reply::new(HTML, include_bytes!("../ui/dist/index.html"))),
+            (Method::Get, "/page.css") => {
+                Ok(Reply::new(CSS, include_bytes!("../ui/dist/page.css")))
+            }
+            (Method::Get, "/page.js") => {
+                Ok(Reply::new(SCRIPT, include_bytes!("../ui/dist/page.js")))
+            }
             (Method::Get, "/icon.png") => Ok(Reply::new(PNG, include_bytes!("../assets/icon.png"))),
             (Method::Get, "/api/cover") => {
                 let game = request
