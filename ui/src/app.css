@@ -208,15 +208,37 @@ main {
 /* The buttons appear after the text, and the same space before it keeps it in the
    middle. The factors make room for the space between the letters. */
 main {
-  --row: 6rem minmax(0, calc(var(--text-size) * var(--text-length) * 1.02 + 1px)) 6rem;
+  --before: 6rem;
+  --after: 6rem;
+  --letters: 1.02;
+  --picture: 13rem;
+  --row: var(--before) minmax(0, calc(var(--text-size) * var(--text-length) * var(--letters) + 1px)) var(--after);
 }
 
 main.vertical {
-  --row: 4rem minmax(0, calc(var(--text-size) * var(--text-length) * 1.06 + 1px)) 4rem;
+  --before: 4rem;
+  --after: 4rem;
+  --letters: 1.06;
+}
+
+/* The pictures are in front of the text, or above it if it is vertical. */
+main.pictures {
+  --before: calc(var(--picture) + 2.25rem);
+}
+
+main.vertical.pictures {
+  --before: calc(var(--picture) * 9 / 16 + 1.75rem);
+}
+
+@media (max-width: 75rem) {
+  main:not(.vertical) {
+    --picture: 9rem;
+  }
 }
 
 @media (max-width: 52rem) {
   main:not(.vertical) {
+    --picture: min(20rem, 100%);
     --row: 0 minmax(0, 1fr) 5.5rem;
   }
 }

@@ -9,8 +9,8 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            BeginPaint, EndPaint, FrameRect, GetStockObject, HBRUSH, IntersectRect, InvalidateRect,
-            PAINTSTRUCT, UnionRect, UpdateWindow, WHITE_BRUSH,
+            BeginPaint, ClientToScreen, EndPaint, FrameRect, GetStockObject, HBRUSH, IntersectRect,
+            InvalidateRect, PAINTSTRUCT, UnionRect, UpdateWindow, WHITE_BRUSH,
         },
         System::{LibraryLoader::GetModuleHandleW, SystemServices::MK_CONTROL},
         UI::{
@@ -20,12 +20,12 @@ use windows::{
             },
             WindowsAndMessaging::{
                 ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                FindWindowW, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
-                IDC_CROSS, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-                SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
-                WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                FindWindowW, GWLP_USERDATA, GetClientRect, GetForegroundWindow, GetMessageW,
+                GetWindowLongPtrW, IDC_CROSS, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
+                RegisterClassW, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+                TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -73,9 +73,16 @@ pub fn register() {
     }
 }
 
+/// What the user has selected.
+pub struct Grab {
+    pub picture: RgbaImage,
+    /// The whole game around it.
+    pub scene: Option<RgbaImage>,
+}
+
 /// Freezes the screen and waits until the user has dragged a box or cancelled.
 /// The window that was in front gets the focus back.
-pub fn select() -> Result<Option<RgbaImage>> {
+pub fn select(with_scene: bool) -> Result<Option<Grab>> {
     let desktop = Desktop::current();
     let bright = Canvas::capture(desktop)?;
     let state = Box::new(State {
@@ -91,6 +98,7 @@ pub fn select() -> Result<Option<RgbaImage>> {
 
     unsafe {
         let previous = GetForegroundWindow();
+        let game = area_of(previous, desktop);
         let window = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             CLASS_NAME,
@@ -130,8 +138,44 @@ pub fn select() -> Result<Option<RgbaImage>> {
         }
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         let _ = DestroyWindow(window);
-        Ok((outcome == Some(Outcome::Selected)).then(|| state.bright.crop(state.selection.get())))
+        Ok((outcome == Some(Outcome::Selected)).then(|| {
+            let selection = state.selection.get();
+            let scene = if contains(game, selection) {
+                game
+            } else {
+                selection
+            };
+            Grab {
+                picture: state.bright.crop(selection),
+                scene: with_scene.then(|| state.bright.crop(scene)),
+            }
+        }))
     }
+}
+
+/// Where the content of a window is on the frozen screen.
+unsafe fn area_of(window: HWND, desktop: Desktop) -> RECT {
+    unsafe {
+        let mut area = RECT::default();
+        let mut corner = POINT::default();
+        // Without a window, the area stays empty.
+        let _ = GetClientRect(window, &mut area);
+        let _ = ClientToScreen(window, &mut corner);
+        let (x, y) = (corner.x - desktop.x, corner.y - desktop.y);
+        RECT {
+            left: area.left + x,
+            top: area.top + y,
+            right: area.right + x,
+            bottom: area.bottom + y,
+        }
+    }
+}
+
+fn contains(outer: RECT, inner: RECT) -> bool {
+    outer.left <= inner.left
+        && outer.top <= inner.top
+        && outer.right >= inner.right
+        && outer.bottom >= inner.bottom
 }
 
 /// Windows only lets a program come to the front right after it has received

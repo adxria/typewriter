@@ -55,6 +55,10 @@
   </label>
 
   <label class="check">
+    <input type="checkbox" bind:checked={options.hasPictures} />
+    <span>Pictures<small>Shows the game beside each text.</small></span>
+  </label>
+  <label class="check">
     <input type="checkbox" bind:checked={options.isJoined} />
     <span>Join lines<small>Leaves out the line breaks of the game.</small></span>
   </label>

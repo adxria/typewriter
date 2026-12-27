@@ -11,11 +11,12 @@ Content-Type: application/json
 {"text": "鍵を拾った。", "tab": "item", "game": "RESIDENT EVIL 3"}
 ```
 
-| Field   | Needed | Meaning                                                               |
-| ------- | ------ | --------------------------------------------------------------------- |
-| `text`  | yes    | The text. Use `\n` for line breaks.                                   |
-| `tab`   | no     | The id of the tab that the text belongs to, see below.                |
-| `game`  | no     | The name of the game, which is its category on the page.              |
+| Field     | Needed | Meaning                                                             |
+| --------- | ------ | ------------------------------------------------------------------- |
+| `text`    | yes    | The text. Use `\n` for line breaks.                                 |
+| `tab`     | no     | The id of the tab that the text belongs to, see below.              |
+| `game`    | no     | The name of the game, which is its category on the page.            |
+| `process` | no     | The process id of the game, for a picture with the text, see below. |
 
 The body must be JSON in UTF-8, up to 256 KB. The number 7373 can be changed in
 the settings of typewriter, so let the user change it in your mod too.
@@ -23,7 +24,7 @@ the settings of typewriter, so let the user change it in your mod too.
 | Answer | Meaning                                                             |
 | ------ | ------------------------------------------------------------------- |
 | 201    | Saved. The body is the saved text with its `id` and `time`.         |
-| 400    | The JSON is wrong or the text is empty. The body says what is wrong. |
+| 400    | The JSON is wrong, has an unknown field, or the text is empty. The body says what is wrong. |
 | 403    | The request came from a website.                                    |
 | 413    | The text is too long.                                               |
 | 500    | The text could not be saved.                                        |
@@ -72,6 +73,27 @@ If several kinds of text belong in one tab, send them with the same id.
 Without a list, a tab appears for each `tab` that your texts name, and the page
 shows the id as its name. Text without a `tab` is shown with the text that the user
 has grabbed.
+
+## Pictures
+
+typewriter can save a picture of the game with a text, which helps to remember the
+scene while reading later. Add the process id of the game to the text:
+
+```json
+{"text": "鍵を拾った。", "tab": "subtitle", "game": "RESIDENT EVIL 3", "process": 12345}
+```
+
+A mod that runs inside the game gets the number from `GetCurrentProcessId`. Your
+mod does not send the picture itself: typewriter takes it from the largest window of
+that process, about 0.2 seconds after the text has arrived. So send the text at the
+moment when the game shows it.
+
+- The answer does not wait for the picture. The text is saved even if there is no
+  picture, for example because the user has turned pictures off.
+- Each picture needs roughly 0.1 MB. Ask for one only with texts that belong to a
+  scene, such as subtitles, and not with notes or items.
+- typewriter 0.2 and earlier do not know `process` and refuse the whole text with
+  400. Tell your users that they need version 0.3 or later.
 
 ## Tips
 

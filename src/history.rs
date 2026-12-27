@@ -15,7 +15,10 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::tabs::{self, AllTabs, Shape};
+use crate::{
+    pictures::{Pictures, with_picture},
+    tabs::{self, AllTabs, Shape},
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
@@ -31,6 +34,10 @@ pub struct Line {
     /// name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+    /// How many bytes its picture has. This is only for the page. The files of the
+    /// pictures say it when the app starts.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<u64>,
 }
 
 /// Text that is not in the history yet. Game mods send this as JSON.
@@ -41,6 +48,8 @@ pub struct NewLine {
     #[serde(alias = "label")]
     pub tab: Option<String>,
     pub game: Option<String>,
+    /// The number of the program that shows the text, if it wants a picture.
+    pub process: Option<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -79,6 +88,7 @@ pub struct History {
     path: PathBuf,
     /// The file with the tabs, next to the history.
     tabs: PathBuf,
+    pictures: Pictures,
     state: Mutex<State>,
 }
 
@@ -96,8 +106,11 @@ struct State {
 
 impl History {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let lines = load(&path).with_context(|| format!("could not open {}", path.display()))?;
+        let mut lines =
+            load(&path).with_context(|| format!("could not open {}", path.display()))?;
         let next_id = lines.iter().map(|line| line.id).max().unwrap_or(0) + 1;
+        let pictures = Pictures::open(path.with_file_name("media"));
+        pictures.find(&mut lines);
         let tabs = path.with_file_name("tabs.json");
         Ok(Self {
             state: Mutex::new(State {
@@ -108,6 +121,7 @@ impl History {
             }),
             path,
             tabs,
+            pictures,
         })
     }
 
@@ -123,6 +137,7 @@ impl History {
             text,
             tab: new.tab.as_deref().and_then(clean_name),
             game: new.game.as_deref().and_then(clean_name),
+            picture: None,
         };
         if state.has_partial_line {
             let lines = state.lines.clone();
@@ -138,6 +153,31 @@ impl History {
         });
         state.lines.push(line.clone());
         Ok(line)
+    }
+
+    /// Does nothing if the line was deleted in the meantime.
+    pub fn add_picture(&self, line: &Line, jpeg: &[u8]) -> Result<()> {
+        let mut state = self.lock();
+        let is_same = |other: &&mut Line| (other.id, other.time) == (line.id, line.time);
+        let Some(line) = state.lines.iter_mut().find(is_same) else {
+            return Ok(());
+        };
+        self.pictures
+            .save(line, jpeg)
+            .context("could not save the picture")?;
+        line.picture = Some(jpeg.len() as u64);
+        let line = line.clone();
+        state.publish(&Event::Change { lines: &[line] });
+        Ok(())
+    }
+
+    /// Returns the JPEG file that belongs to a line.
+    pub fn picture(&self, id: u64) -> Option<Vec<u8>> {
+        let line = {
+            let state = self.lock();
+            state.lines.iter().find(|line| line.id == id)?.clone()
+        };
+        self.pictures.read(&line)
     }
 
     /// Returns whether the line exists.
@@ -179,7 +219,11 @@ impl History {
     pub fn delete(&self, ids: &[u64]) -> Result<()> {
         let mut state = self.lock();
         let (deleted, kept) = split(&state.lines, ids);
-        self.save(&mut state, kept)?;
+        self.pictures.delete(&deleted)?;
+        if let Err(error) = self.save(&mut state, kept) {
+            self.pictures.restore(with_picture(&deleted));
+            return Err(error);
+        }
         state.deleted.extend(deleted);
         state.publish(&Event::Delete { ids });
         Ok(())
@@ -193,9 +237,36 @@ impl History {
         lines.extend(restored.iter().cloned());
         lines.sort_by_key(|line| line.id);
         self.save(&mut state, lines)?;
+        // Pictures that were deleted before their text stay deleted.
+        self.pictures.restore(with_picture(&restored));
         state.deleted = still_deleted;
-        state.publish(&Event::Change { lines: &restored });
+        self.look_at_pictures(&mut state, ids);
         Ok(())
+    }
+
+    /// Deletes only the pictures of these lines.
+    pub fn delete_pictures(&self, ids: &[u64]) -> Result<()> {
+        let mut state = self.lock();
+        let (lines, _) = split(&state.lines, ids);
+        self.pictures.delete(&lines)?;
+        self.look_at_pictures(&mut state, ids);
+        Ok(())
+    }
+
+    /// Brings back pictures that were deleted since the app was started.
+    pub fn restore_pictures(&self, ids: &[u64]) -> Result<()> {
+        let mut state = self.lock();
+        let (lines, _) = split(&state.lines, ids);
+        self.pictures.restore(&lines);
+        self.look_at_pictures(&mut state, ids);
+        Ok(())
+    }
+
+    /// Tells the page about these lines and the pictures that they have now.
+    fn look_at_pictures(&self, state: &mut State, ids: &[u64]) {
+        self.pictures.find(&mut state.lines);
+        let (lines, _) = split(&state.lines, ids);
+        state.publish(&Event::Change { lines: &lines });
     }
 
     /// Uses the tabs that a mod has sent for its game.
@@ -330,7 +401,11 @@ fn append(path: &Path, line: &Line) -> Result<()> {
 fn rewrite(path: &Path, lines: &[Line]) -> Result<()> {
     let mut json = Vec::new();
     for line in lines {
-        serde_json::to_writer(&mut json, line)?;
+        let line = Line {
+            picture: None,
+            ..line.clone()
+        };
+        serde_json::to_writer(&mut json, &line)?;
         json.push(b'\n');
     }
     replace(path, &json)
@@ -349,7 +424,10 @@ pub fn replace(path: &Path, content: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
     use super::*;
+    use crate::pictures::name_of;
     use crate::test_folder::TestFolder;
 
     fn new(text: &str) -> NewLine {
@@ -384,6 +462,98 @@ mod tests {
     }
 
     #[test]
+    fn deletes_only_pictures() {
+        let folder = TestFolder::new();
+        let history = History::open(folder.path.join("history.jsonl")).unwrap();
+        for text in ["one", "two", "three"] {
+            let line = history.add(new(text), Source::Mod).unwrap();
+            history.add_picture(&line, b"jpeg").unwrap();
+        }
+        let pictures = || {
+            let state = history.lock();
+            let pictures = state.lines.iter().map(|line| line.picture);
+            pictures.collect::<Vec<_>>()
+        };
+
+        history.delete_pictures(&[1, 2]).unwrap();
+        assert_eq!(pictures(), [None, None, Some(4)]);
+        assert_eq!(history.picture(1), None);
+        history.restore_pictures(&[1]).unwrap();
+        assert_eq!(pictures(), [Some(4), None, Some(4)]);
+
+        // Bringing back a text does not bring back what was deleted before it.
+        history.delete(&[1, 2]).unwrap();
+        history.restore(&[1, 2]).unwrap();
+        assert_eq!(pictures(), [Some(4), None, Some(4)]);
+    }
+
+    #[test]
+    fn deletes_nothing_if_a_picture_is_stuck() {
+        let folder = TestFolder::new();
+        let history = History::open(folder.path.join("history.jsonl")).unwrap();
+        for text in ["one", "two"] {
+            let line = history.add(new(text), Source::Mod).unwrap();
+            history.add_picture(&line, b"jpeg").unwrap();
+        }
+        let second = name_of(&history.lock().lines[1]);
+        // Nobody else can use the file while this is open.
+        let stuck = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(folder.path.join("media").join(second))
+            .unwrap();
+        assert!(history.delete(&[1, 2]).is_err());
+        assert!(history.delete_pictures(&[1, 2]).is_err());
+        assert_eq!(history.lock().lines.len(), 2);
+        assert!(history.picture(1).is_some());
+
+        drop(stuck);
+        history.delete(&[1, 2]).unwrap();
+        assert!(history.lock().lines.is_empty());
+    }
+
+    #[test]
+    fn keeps_pictures_with_their_lines() {
+        let folder = TestFolder::new();
+        let path = folder.path.join("history.jsonl");
+        let media = folder.path.join("media");
+        let history = History::open(path.clone()).unwrap();
+        let lines: Vec<_> = ["one", "two", "three"]
+            .map(|text| history.add(new(text), Source::Mod).unwrap())
+            .into();
+        for line in &lines[..2] {
+            history.add_picture(line, b"jpeg").unwrap();
+        }
+        let having = |history: &History| {
+            let state = history.lock();
+            let lines = state.lines.iter().filter(|line| line.picture.is_some());
+            lines.map(|line| line.id).collect::<Vec<_>>()
+        };
+        let count = || {
+            let files = fs::read_dir(&media).unwrap().flatten();
+            files.filter(|file| file.path().is_file()).count()
+        };
+        assert_eq!(having(&history), [1, 2]);
+        assert_eq!(history.picture(1).as_deref(), Some(&b"jpeg"[..]));
+        assert_eq!(history.picture(3), None);
+        assert_eq!(history.lock().lines[0].picture, Some(4));
+
+        history.delete(&[1, 2]).unwrap();
+        assert_eq!(count(), 0);
+        history.restore(&[1]).unwrap();
+        assert_eq!((having(&history), count()), (vec![1], 1));
+        // The picture was not ready before its line was deleted.
+        history.add_picture(&lines[1], b"late").unwrap();
+        assert_eq!(count(), 1);
+        assert!(!fs::read_to_string(&path).unwrap().contains("picture"));
+
+        let history = History::open(path).unwrap();
+        assert_eq!(having(&history), [1]);
+        assert_eq!(history.lock().lines[0].picture, Some(4));
+        assert!(!media.join("deleted").exists());
+    }
+
+    #[test]
     fn refuses_empty_text() {
         let folder = TestFolder::new();
         let history = History::open(folder.path.join("history.jsonl")).unwrap();
@@ -401,6 +571,7 @@ mod tests {
             text: "text".to_owned(),
             tab: Some(" cut\nscene ".to_owned()),
             game: Some("  ".to_owned()),
+            process: None,
         };
         let line = history.add(line, Source::Mod).unwrap();
         assert_eq!(line.tab.as_deref(), Some("cut scene"));

@@ -14,7 +14,7 @@ use std::{
         mpsc::{self, RecvTimeoutError, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Error, Result, anyhow};
@@ -24,7 +24,7 @@ use tiny_http::{Method, Request, Server, StatusCode};
 
 use crate::{
     config::{self, Config},
-    history::{History, NewLine, Source},
+    history::{History, Line, NewLine, Source},
     shortcut::Shortcut,
     steam,
     tabs::Shape,
@@ -64,7 +64,7 @@ pub struct Page {
     server: Mutex<Arc<Server>>,
 }
 
-/// What the page wants from the app.
+/// What the page or a game mod wants from the app.
 pub enum Event {
     /// The user has saved new settings. They are in the file already.
     Changed(Config),
@@ -72,6 +72,8 @@ pub enum Event {
     /// that the user has cancelled.
     Record(Sender<Shortcut>),
     StopRecording,
+    /// The program with this number shows the text of a line since this time.
+    Picture(Line, u32, Instant),
 }
 
 #[derive(Deserialize)]
@@ -230,6 +232,13 @@ impl Page {
                     None => Reply::done(),
                 })
             }
+            (Method::Get, _) if let Some(id) = path.strip_prefix("/api/pictures/") => {
+                let picture = id.parse().ok().and_then(|id| self.history.picture(id));
+                match picture {
+                    Some(picture) => Ok(Reply::new(JPEG, &picture)),
+                    None => Err(Reply::error(404, "there is no picture")),
+                }
+            }
             (Method::Get, "/api/settings") => Reply::json(200, &Config::load(&self.config)?),
             (Method::Post, "/api/shortcut") => match self.record_shortcut() {
                 Some(shortcut) => Reply::json(200, &shortcut),
@@ -249,7 +258,14 @@ impl Page {
             }
             (Method::Post, "/api/lines") => {
                 let new: NewLine = read_json(request)?;
-                Reply::json(201, &self.history.add(new, Source::Mod)?)
+                let process = new.process;
+                let time = Instant::now();
+                let line = self.history.add(new, Source::Mod)?;
+                let reply = Reply::json(201, &line);
+                if let Some(process) = process {
+                    (self.tell)(Event::Picture(line, process, time));
+                }
+                reply
             }
             (Method::Post, "/api/delete") => {
                 let ids: Vec<u64> = read_json(request)?;
@@ -259,6 +275,16 @@ impl Page {
             (Method::Post, "/api/restore") => {
                 let ids: Vec<u64> = read_json(request)?;
                 self.history.restore(&ids)?;
+                Ok(Reply::done())
+            }
+            (Method::Post, "/api/pictures/delete") => {
+                let ids: Vec<u64> = read_json(request)?;
+                self.history.delete_pictures(&ids)?;
+                Ok(Reply::done())
+            }
+            (Method::Post, "/api/pictures/restore") => {
+                let ids: Vec<u64> = read_json(request)?;
+                self.history.restore_pictures(&ids)?;
                 Ok(Reply::done())
             }
             (Method::Post, "/api/move") => {
@@ -519,6 +545,49 @@ mod tests {
             assert_eq!(app.send("POST /api/lines", "", body).0, expected);
         }
         assert_eq!(app.saved().lines().count(), 1);
+    }
+
+    #[test]
+    fn shows_pictures() {
+        let app = App::start();
+        app.send("POST /api/lines", "", r#"{"text":"a"}"#);
+        assert_eq!(app.send("GET /api/pictures/1", "", "").0, 404);
+        assert_eq!(app.send("GET /api/pictures/../config.toml", "", "").0, 404);
+        let line: Value = serde_json::from_str(&app.saved()).unwrap();
+        let media = app.folder.path.join("media");
+        fs::create_dir_all(&media).unwrap();
+        fs::write(media.join(format!("1-{}.jpg", line["time"])), "picture").unwrap();
+        let (status, answer) = app.send("GET /api/pictures/1?5", "", "");
+        assert_eq!(status, 200);
+        assert!(answer.contains("image/jpeg") && answer.ends_with("picture"));
+        let other = "Sec-Fetch-Site: cross-site\r\n";
+        assert_eq!(app.send("GET /api/pictures/1", other, "").0, 403);
+
+        // The picture was not there yet when the app started.
+        app.send("POST /api/pictures/restore", "", "[1]");
+        assert_eq!(app.send("POST /api/pictures/delete", other, "[1]").0, 403);
+        assert_eq!(app.send("POST /api/pictures/delete", "", "[1]").0, 204);
+        assert_eq!(app.send("GET /api/pictures/1", "", "").0, 404);
+        assert_eq!(app.send("POST /api/pictures/restore", "", "[1]").0, 204);
+        assert_eq!(app.send("GET /api/pictures/1", "", "").0, 200);
+    }
+
+    #[test]
+    fn passes_on_which_program_shows_a_text() {
+        let app = App::start();
+        app.send("POST /api/lines", "", r#"{"text":"a"}"#);
+        assert!(app.events.try_recv().is_err());
+        let (status, _) = app.send("POST /api/lines", "", r#"{"text":"b","process":42}"#);
+        assert_eq!(status, 201);
+        assert!(matches!(
+            app.events.try_recv(),
+            Ok(Event::Picture(line, 42, _)) if line.text == "b"
+        ));
+        assert_eq!(
+            app.send("POST /api/lines", "", r#"{"text":"c","process":-1}"#)
+                .0,
+            400
+        );
     }
 
     #[test]

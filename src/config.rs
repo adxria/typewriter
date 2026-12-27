@@ -32,6 +32,10 @@ language = "ja"
 # the clock changes this too. Only text that goes to the page is saved.
 output = "both"
 
+# Saves a picture of the game with each text that you grab for the page, and with
+# subtitles if the game mod supports it. false turns this off.
+pictures = true
+
 # The category for text that you grab, for example the name of a game. "" leaves
 # it without one.
 category = ""
@@ -63,6 +67,8 @@ pub struct Config {
     pub language: Language,
     #[serde(default)]
     pub output: Output,
+    #[serde(default = "default_pictures")]
+    pub pictures: bool,
     #[serde(default)]
     pub category: String,
     #[serde(default = "default_port")]
@@ -97,6 +103,10 @@ fn default_shortcut() -> Option<Shortcut> {
         win: false,
         key: b'Q'.into(),
     })
+}
+
+fn default_pictures() -> bool {
+    true
 }
 
 fn default_port() -> u16 {
@@ -306,6 +316,7 @@ mod tests {
             shortcut: None,
             language: Language::Other,
             output: Output::Both,
+            pictures: false,
             category: "RESIDENT \"EVIL\" 3".to_owned(),
             port: 8000,
             links: Vec::new(),

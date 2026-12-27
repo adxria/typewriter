@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { app, categoryOf, tabOf, type Line } from "../lib/app.svelte";
+  import { app, categoryOf, pictureOf, tabOf, type Line } from "../lib/app.svelte";
   import { options } from "../lib/options.svelte";
   import { joinLines, separator, split } from "../lib/text";
   import Icon from "./Icon.svelte";
@@ -28,6 +28,9 @@
 
   let isEditing = $state(false);
   let isCopied = $state(false);
+  /** The line whose picture did not load. The page tries again with new data. */
+  let failed = $state.raw<Line | null>(null);
+  const hasPicture = $derived(options.hasPictures && line.picture && failed !== line);
 
   /** The space between two rows, which belongs to the text. */
   function gap(index: number): string {
@@ -109,7 +112,12 @@
 
 <!-- Line breaks are only visible and not part of the text, so that a dictionary
      also finds words that continue on the next row. -->
-<article data-id={line.id} class={{ target: isTarget, dimmed: isDimmed }}>
+<article data-id={line.id} class={{ target: isTarget, dimmed: isDimmed, pictured: hasPicture }}>
+  {#if hasPicture}
+    <button class="picture" title="Enlarge" onclick={() => (app.enlarged = line)}>
+      <img src={pictureOf(line)} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => (failed = line)} />
+    </button>
+  {/if}
   <div class="text" lang={app.settings.language === "ja" ? "ja" : undefined}>
     {#if isEditing}
       <textarea
@@ -184,6 +192,44 @@
     overflow-wrap: anywhere;
   }
 
+  /* It always has the same size, so that nothing moves when it has loaded. */
+  .picture {
+    grid-column: 1;
+    align-self: start;
+    width: var(--picture);
+    aspect-ratio: 16 / 9;
+    cursor: zoom-in;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 0.4rem;
+    object-fit: contain;
+    user-select: none;
+  }
+
+  .pictured {
+    padding-block: 0.75rem;
+  }
+
+  .pictured :is(.text, .buttons) {
+    align-self: center;
+  }
+
+  /* There is no space beside the text. */
+  @media (max-width: 52rem) {
+    :global(main:not(.vertical)) .picture {
+      grid-column: 2;
+      margin-bottom: 0.6rem;
+    }
+
+    :global(main:not(.vertical)) .pictured :is(.text, .buttons) {
+      grid-row: 2;
+    }
+  }
+
   .break::after {
     content: "\a";
     white-space: pre;
@@ -224,6 +270,14 @@
   :global(.vertical) article {
     height: 100%;
     padding-block: calc(var(--text-size) * 0.9);
+  }
+
+  :global(.vertical) .pictured {
+    padding-block: 0.5rem;
+  }
+
+  :global(.vertical) .picture {
+    align-self: center;
   }
 
   :global(.vertical) .text {

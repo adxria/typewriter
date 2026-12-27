@@ -224,6 +224,30 @@
     </section>
 
     <section>
+      <h2>Pictures</h2>
+      <div class="setting">
+        <div>
+          <h3>Save pictures of the game {@render status("pictures")}</h3>
+          <p>
+            One with each text that you grab for the page, and with subtitles if the game mod supports it. Pictures that
+            are already saved stay when you turn this off.
+          </p>
+          {@render problem("pictures")}
+        </div>
+        <Choice
+          name="pictures"
+          label="Save pictures of the game"
+          options={[
+            ["on", "On"],
+            ["off", "Off"],
+          ]}
+          value={settings.pictures ? "on" : "off"}
+          onchange={(pictures) => change("pictures", pictures === "on")}
+        />
+      </div>
+    </section>
+
+    <section>
       <h2>Links {@render status("links")}</h2>
       <p>You find these in the menu of each text. <code>{"{text}"}</code> in the address becomes the text.</p>
       <div class="links">

@@ -1,11 +1,14 @@
 <script lang="ts">
   import { ALL, app } from "../lib/app.svelte";
-  import { countTexts } from "../lib/text";
+  import { countPictures, countTexts, describeSize } from "../lib/text";
 
   let { game }: { game: string } = $props();
 
   const listed = $derived(app.mods[game]?.listed ?? []);
   const old = $derived(app.oldTabs(game));
+
+  const pictured = $derived(app.linesIn(game, ALL).filter(({ picture }) => picture));
+  const size = $derived(pictured.reduce((sum, { picture = 0 }) => sum + picture, 0));
 
   const count = (id: string) => countTexts(app.linesIn(game, id).length);
 
@@ -56,6 +59,20 @@
       </section>
     {/if}
 
+    <section>
+      <h2>Pictures</h2>
+      {#if pictured.length}
+        <p class="size"><strong>{describeSize(size)}</strong><span>{countPictures(pictured.length)}</span></p>
+        <p>
+          If you delete them, the texts stay. You can still undo it at first, so the space only becomes free when you
+          start typewriter again.
+        </p>
+        <button class="button" onclick={() => app.removePictures(pictured.map(({ id }) => id))}>Delete all pictures</button>
+      {:else}
+        <p>There are no pictures of this game.</p>
+      {/if}
+    </section>
+
     {#if !app.linesIn(game, ALL).length}
       <section>
         <h2>Remove</h2>
@@ -99,6 +116,17 @@
 
   code {
     font: 0.9375rem Consolas, monospace;
+  }
+
+  .size {
+    display: flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    margin-bottom: 0.5rem;
+  }
+
+  .size strong {
+    font-size: 1.25rem;
   }
 
   form {

@@ -6,6 +6,7 @@
   import Logo from "./components/Logo.svelte";
   import ModPage from "./components/ModPage.svelte";
   import MoveDialog from "./components/MoveDialog.svelte";
+  import PictureDialog from "./components/PictureDialog.svelte";
   import Reader from "./components/Reader.svelte";
   import Results from "./components/Results.svelte";
   import SettingsPage from "./components/SettingsPage.svelte";
@@ -65,8 +66,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key === "Escape" && !event.isComposing && app.isSearching) {
-      // It may only be meant for the menu of a result.
-      if (!document.querySelector(":popover-open")) closeSearch();
+      // It may only be meant for the menu or the picture of a result.
+      if (!document.querySelector(":popover-open, dialog[open]")) closeSearch();
       return;
     }
     if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || !isForReading) return;
@@ -156,6 +157,7 @@
   {#if isTextOpen && isForReading}<TextPanel onclose={() => (isTextOpen = false)} />{/if}
 </div>
 
+{#if app.enlarged}<PictureDialog line={app.enlarged} />{/if}
 {#if app.moving}<MoveDialog {...app.moving} />{/if}
 
 {#if app.message}

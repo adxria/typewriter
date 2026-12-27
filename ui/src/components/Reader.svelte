@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { on } from "svelte/events";
-  import { ALL, app, findSessions, nameOf, NO_SHORTCUT, type Line } from "../lib/app.svelte";
+  import { ALL, app, findSessions, isNewScene, nameOf, NO_SHORTCUT, type Line } from "../lib/app.svelte";
   import { fontFamily, options } from "../lib/options.svelte";
   import { places, type Place } from "../lib/places.svelte";
   import Icon from "./Icon.svelte";
@@ -17,6 +17,7 @@
   const MARGIN = 1500;
 
   const day = new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "short" });
+  const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
   let view: HTMLElement;
   let width = $state(0);
@@ -24,6 +25,8 @@
 
   const lines = $derived(app.linesIn(category, tab));
   const sessions = $derived(findSessions(app.linesIn(category, ALL)));
+
+  const hasPictures = $derived(options.hasPictures && lines.some(({ picture }) => picture));
 
   /** The first and last number on the page. */
   let from = $state(0);
@@ -195,6 +198,7 @@
     options.leading;
     options.length;
     options.isJoined;
+    hasPictures;
     fontFamily();
     // The distance means nothing in the other direction.
     if (options.isVertical !== wasVertical && place) place.offset = 0;
@@ -311,7 +315,7 @@
   bind:this={view}
   bind:clientWidth={width}
   bind:clientHeight={height}
-  class={{ vertical: options.isVertical, joined: options.isJoined }}
+  class={{ vertical: options.isVertical, joined: options.isJoined, pictures: hasPictures }}
   tabindex="0"
   aria-label={nameOf(category)}
   onscroll={look}
@@ -326,6 +330,8 @@
           <span>{day.format(session.time)}</span>
           <Menu items={() => menuOf(session)} />
         </h2>
+      {:else if index && isNewScene(shown[index - 1], line)}
+        <p class="row scene"><span>{clock.format(line.time)}</span></p>
       {/if}
       {#if line.id === mark}<p class="row mark"><span>New</span></p>{/if}
       <LineView {line} isTarget={line.id === target} isDimmed={isFocusing && line.id !== pointed} />
@@ -393,16 +399,26 @@
     color: var(--new);
   }
 
-  .mark span {
+  .scene {
+    padding-block: 2.25rem 1.25rem;
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+
+  :is(.mark, .scene) span {
     display: flex;
     gap: 1rem;
     align-items: center;
   }
 
-  .mark span::after {
+  :is(.mark, .scene) span::after {
     flex: 1;
-    border-block-start: 1px solid var(--red);
+    border-block-start: 1px solid var(--edge);
     content: "";
+  }
+
+  .mark span::after {
+    border-color: var(--red);
   }
 
   .vertical .row {

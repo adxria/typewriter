@@ -24,6 +24,18 @@ export function searchable(text: string): string {
 }
 
 export const countTexts = (count: number) => (count === 1 ? "1 text" : `${count} texts`);
+export const countPictures = (count: number) => (count === 1 ? "1 picture" : `${count} pictures`);
+
+/** Describes a size in the same units as Windows. */
+export function describeSize(bytes: number): string {
+  const units = ["KB", "MB", "GB"];
+  let size = bytes / 1024;
+  while (size >= 1000 && units.length > 1) {
+    size /= 1024;
+    units.shift();
+  }
+  return `${size.toLocaleString(undefined, { maximumSignificantDigits: size < 100 ? 2 : 3 })} ${units[0]}`;
+}
 
 /** Names of categories fit on one line. */
 export const cleanName = (name: string) => name.trim().replace(/\s+/g, " ");

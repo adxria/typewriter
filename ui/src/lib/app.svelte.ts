@@ -1,6 +1,6 @@
 import { places } from "./places.svelte";
 import { load, save } from "./storage";
-import { searchable } from "./text";
+import { countPictures, searchable } from "./text";
 
 export interface Line {
   id: number;
@@ -10,6 +10,8 @@ export interface Line {
   /** The id of its tab. Text that the user has grabbed has none. */
   tab?: string;
   game?: string;
+  /** The size of its picture in bytes, if there is one. */
+  picture?: number;
 }
 
 /** The tabs of a game, as its mod has sent them. */
@@ -43,6 +45,8 @@ export interface Settings {
   shortcut: string;
   output: "page" | "clipboard" | "both";
   language: "ja" | "other";
+  /** Whether pictures are saved with new texts. */
+  pictures: boolean;
   /** Where text goes that the user grabs. */
   category: string;
   port: number;
@@ -75,9 +79,13 @@ const OCR = "";
 
 /** After a longer break, new text starts a new session. */
 const SESSION_BREAK = 2 * 60 * 60 * 1000;
+/** After a shorter one, it starts a new scene. */
+const SCENE_BREAK = 30 * 1000;
 
 export const categoryOf = (line: Line) => line.game ?? UNCATEGORIZED;
 export const tabOf = (line: Line) => line.tab ?? OCR;
+/** The time makes sure that the browser never shows an older picture. */
+export const pictureOf = (line: Line) => `/api/pictures/${line.id}?${line.time}`;
 export const nameOf = (category: string) => category || "Uncategorized";
 
 /** The address says which category is shown, so that going back works. */
@@ -94,6 +102,7 @@ class App {
     shortcut: "",
     output: "both",
     language: "other",
+    pictures: true,
     category: UNCATEGORIZED,
     port: 0,
     links: [],
@@ -113,6 +122,8 @@ class App {
   /** Old tabs in each category that the user does not want to hear about. */
   #ignored = $state.raw<Record<string, string[]>>(load("ignoredTabs", {}));
   moving = $state.raw<Moving | null>(null);
+  /** The line whose picture is shown in full size. */
+  enlarged = $state.raw<Line | null>(null);
   isSearching = $state(false);
   /** A problem with the connection. */
   notice = $state("");
@@ -341,13 +352,22 @@ class App {
     }
   }
 
-  async remove(ids: number[]) {
-    const error = await this.send("POST", "/api/delete", ids);
+  remove(ids: number[]) {
+    return this.#delete("/api", ids, ids.length === 1 ? "Deleted" : `Deleted ${ids.length} texts`);
+  }
+
+  /** Deletes the pictures of these lines, but not their text. */
+  removePictures(ids: number[]) {
+    return this.#delete("/api/pictures", ids, `Deleted ${countPictures(ids.length)}`);
+  }
+
+  async #delete(path: string, ids: number[], done: string) {
+    const error = await this.send("POST", `${path}/delete`, ids);
     if (error) return this.say(`Could not delete: ${error}`);
-    this.say(ids.length === 1 ? "Deleted" : `Deleted ${ids.length} texts`, {
+    this.say(done, {
       label: "Undo",
       run: async () => {
-        const error = await this.send("POST", "/api/restore", ids);
+        const error = await this.send("POST", `${path}/restore`, ids);
         if (error) this.say(`Could not undo: ${error}`);
       },
     });
@@ -461,6 +481,9 @@ export function findSessions(lines: Line[]): Map<number, Line> {
   }
   return sessions;
 }
+
+/** Whether something else has happened in the game between two lines. */
+export const isNewScene = (before: Line, line: Line) => line.time - before.time > SCENE_BREAK;
 
 const searchTexts = new WeakMap<Line, string>();
 

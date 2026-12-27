@@ -28,6 +28,7 @@ export const options = $state(
     isVertical: false,
     isJoined: false,
     isFocused: false,
+    hasPictures: true,
   }),
 );
 

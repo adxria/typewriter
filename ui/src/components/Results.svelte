@@ -23,6 +23,8 @@
     return lines.filter((line) => contains(line, needle)).reverse();
   });
 
+  const hasPictures = $derived(options.hasPictures && results.some(({ picture }) => picture));
+
   let limit = $state(CHUNK);
   let view: HTMLElement;
   $effect(() => {
@@ -36,7 +38,7 @@
     category === null ? `${nameOf(categoryOf(line))}, ${day.format(line.time)}` : day.format(line.time);
 </script>
 
-<main bind:this={view} class={{ joined: options.isJoined }}>
+<main bind:this={view} class={{ joined: options.isJoined, pictures: hasPictures }}>
   <div class="column">
     {#if needle}
       <p class="row" role="status">

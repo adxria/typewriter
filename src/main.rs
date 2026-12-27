@@ -18,6 +18,7 @@ use anyhow::{Context, Error, Result, ensure};
 use typewriter::{
     config::{self, Config, Output, Paths},
     history::{History, NewLine, Source},
+    photographer::{Photographer, Subject},
     server::{Event, Page},
     shortcut::Shortcut,
 };
@@ -41,11 +42,14 @@ use windows::{
 
 use hotkey::{Hotkey, Task, WM_SHORTCUT};
 use post::Target;
-use reader::{Reader, Report, WM_REPORT};
+use reader::{Reader, Reading, Report, WM_REPORT};
 use tray::{Command, Tray, WM_TRAY};
 
 /// Posted to the window with an [`Event`] when the page wants something.
 const WM_PAGE: u32 = WM_APP + 3;
+
+/// Posted to the window with an [`Error`] when there is no picture.
+const WM_NO_PICTURE: u32 = WM_APP + 5;
 
 struct App {
     window: HWND,
@@ -53,6 +57,7 @@ struct App {
     tray: Tray,
     hotkey: Hotkey,
     reader: Reader,
+    photographer: Photographer,
     history: Arc<History>,
     config: RefCell<Config>,
     /// The page, or why there is none.
@@ -108,6 +113,9 @@ fn run() -> Result<()> {
             tray: Tray::new(window, tip(config.shortcut.as_ref()))?,
             hotkey: Hotkey::start(target, config.shortcut.clone())?,
             reader: Reader::start(paths.screen_ai.clone(), target),
+            photographer: Photographer::start(history.clone(), move |error| {
+                target.post::<Error>(WM_NO_PICTURE, error);
+            }),
             history,
             config: RefCell::new(config),
             page,
@@ -188,7 +196,17 @@ impl App {
                 Event::Changed(config) => self.apply(config),
                 Event::Record(answer) => self.hotkey.send(Task::Record(answer)),
                 Event::StopRecording => self.hotkey.send(Task::StopRecording),
+                Event::Picture(line, process, time) => {
+                    if self.config.borrow().pictures {
+                        self.photographer
+                            .take(line, Subject::Program(process, time));
+                    }
+                }
             },
+            WM_NO_PICTURE => {
+                let error = unsafe { post::take::<Error>(lparam) };
+                self.complain("Could not take a picture", &error);
+            }
             WM_TRAY => match lparam.0 as u32 {
                 WM_LBUTTONDBLCLK => self.is_double_click.set(true),
                 WM_LBUTTONUP if !self.is_double_click.take() => self.open_page(),
@@ -215,10 +233,14 @@ impl App {
         if overlay::cancel() {
             return;
         }
-        match overlay::select() {
-            Ok(Some(picture)) => {
+        let with_scene = {
+            let config = self.config.borrow();
+            config.pictures && config.output.to_page()
+        };
+        match overlay::select(with_scene) {
+            Ok(Some(grab)) => {
                 let language = self.config.borrow().language;
-                self.reader.read(picture, language);
+                self.reader.read(grab, language);
             }
             Ok(None) => {}
             Err(error) => self.complain("Could not freeze the screen", &error),
@@ -226,8 +248,8 @@ impl App {
     }
 
     fn deliver(&self, report: Report) {
-        let text = match report {
-            Ok(text) => text,
+        let Reading { text, scene } = match report {
+            Ok(reading) => reading,
             Err(error) => return self.complain("Could not read the text", &error),
         };
         if text.is_empty() {
@@ -247,11 +269,16 @@ impl App {
         if output.to_page() {
             let line = NewLine {
                 text,
-                tab: None,
                 game: Some(category),
+                ..NewLine::default()
             };
-            if let Err(error) = self.history.add(line, Source::Grab) {
-                self.complain("Could not send the text to the page", &error);
+            match self.history.add(line, Source::Grab) {
+                Ok(line) => {
+                    if let Some(scene) = scene {
+                        self.photographer.take(line, Subject::Scene(scene));
+                    }
+                }
+                Err(error) => self.complain("Could not send the text to the page", &error),
             }
         }
     }
