@@ -14,8 +14,10 @@
     onopen?: () => void;
     /** Marks the line that the user was looking for. */
     isTarget?: boolean;
+    /** The user is reading another line. */
+    isDimmed?: boolean;
   }
-  let { line, needle = "", onopen, isTarget = false }: Props = $props();
+  let { line, needle = "", onopen, isTarget = false, isDimmed = false }: Props = $props();
 
   const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
   const full = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -90,7 +92,7 @@
 
 <!-- Line breaks are only visible and not part of the text, so that a dictionary
      also finds words that continue on the next row. -->
-<article data-id={line.id} class={{ target: isTarget }}>
+<article data-id={line.id} class={{ target: isTarget, dimmed: isDimmed }}>
   <time>{clock.format(line.time)}</time>
   <div class="text" lang={app.settings.language === "ja" ? "ja" : undefined}>
     {#if isEditing}
@@ -119,18 +121,32 @@
     display: grid;
     grid-template-columns: var(--row);
     justify-content: center;
-    padding-block: 1rem;
+    /* Much more than between two rows, so that every text stands by itself. */
+    padding-block: calc(var(--text-size) * 1.1);
+    transition: opacity 0.15s;
   }
 
-  /* Only the text is there until the user points at it. */
+  /* With the pointer outside the page, the user may be scrolling with the keys. */
+  :global(html:hover) .dimmed {
+    opacity: 0.42;
+  }
+
   time,
   .buttons {
     height: calc(var(--text-size) * var(--text-height));
     user-select: none;
   }
 
-  article:not(:hover, :has(:focus-visible, :global([aria-expanded="true"]))) :is(time, .buttons) {
-    opacity: 0;
+  /* The time shows where a text starts. The buttons wait for the user to point at
+     it. */
+  article:not(:hover, :has(:focus-visible, :global([aria-expanded="true"]))) {
+    time {
+      opacity: 0.65;
+    }
+
+    .buttons {
+      opacity: 0;
+    }
   }
 
   time {
@@ -159,6 +175,7 @@
   }
 
   .text {
+    color: var(--reading);
     font-family: var(--text-font);
     font-size: var(--text-size);
     line-height: var(--text-height);
@@ -205,7 +222,7 @@
      below. */
   :global(.vertical) article {
     height: 100%;
-    padding-block: 1.25rem;
+    padding-block: calc(var(--text-size) * 0.9);
   }
 
   :global(.vertical) .text {

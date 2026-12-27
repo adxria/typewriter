@@ -111,7 +111,7 @@
     class="view"
     style:--text-font={fontFamily()}
     style:--text-size="{options.size}px"
-    style:--text-height={options.spacing + (options.isVertical ? 0.2 : 0)}
+    style:--text-height={options.leading + (options.isVertical ? 0.4 : 0)}
   >
     {#if app.isLoaded}
       {#if isSearching}

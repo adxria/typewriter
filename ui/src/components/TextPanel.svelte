@@ -45,13 +45,17 @@
   </label>
   <label class="slider">
     <span>Line spacing</span>
-    <output>{options.spacing.toFixed(1)}</output>
-    <input type="range" min="1.2" max="2.6" step="0.1" bind:value={options.spacing} />
+    <output>{options.leading.toFixed(1)}</output>
+    <input type="range" min="1.2" max="2.6" step="0.1" bind:value={options.leading} />
   </label>
 
   <label class="check">
     <input type="checkbox" bind:checked={options.isJoined} />
     <span>Join lines<small>Leaves out the line breaks of the game.</small></span>
+  </label>
+  <label class="check">
+    <input type="checkbox" bind:checked={options.isFocused} />
+    <span>Focus on one text<small>Dims all others while you point at it.</small></span>
   </label>
 </aside>
 

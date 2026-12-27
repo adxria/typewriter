@@ -39,6 +39,10 @@
   /** Looking up a search result does not change where the user has stopped. */
   let isPeeking = $state(false);
   let target = $state<number | null>(null);
+  /** The line that the user points at. It stays the same while they are in
+   * the popup of a dictionary. */
+  let pointed = $state<number | null>(null);
+  const isFocusing = $derived(options.isFocused && shown.some(({ id }) => id === pointed));
 
   const seen = $derived(places.seen(category));
   const unread = $derived(lines.filter(({ id }) => id > seen));
@@ -191,7 +195,7 @@
     width;
     height;
     options.size;
-    options.spacing;
+    options.leading;
     options.isJoined;
     fontFamily();
     // The distance means nothing in the other direction.
@@ -267,6 +271,11 @@
     event.preventDefault();
   }
 
+  function onpointerover(event: PointerEvent) {
+    const article = (event.target as Element).closest<HTMLElement>("article");
+    pointed = article && idOf(article);
+  }
+
   // The keys for scrolling should work at once.
   onMount(() => view.focus({ preventScroll: true }));
 
@@ -292,6 +301,7 @@
   tabindex="0"
   aria-label={nameOf(category)}
   onscroll={look}
+  {onpointerover}
   {onkeydown}
 >
   <div class="column">
@@ -309,7 +319,7 @@
         </h2>
       {/if}
       {#if line.id === mark}<p class="mark"><span>New</span></p>{/if}
-      <LineView {line} isTarget={line.id === target} />
+      <LineView {line} isTarget={line.id === target} isDimmed={isFocusing && line.id !== pointed} />
     {/each}
   </div>
   {#if !lines.length}<p class="empty">{emptyText}</p>{/if}

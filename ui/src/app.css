@@ -8,6 +8,8 @@
   --edge: #352e33;
   --selected: #383238;
   --ink: #e0dde2;
+  /* Softer, because there is so much of it. */
+  --reading: #cbc7cd;
   --soft: #b0a9b0;
   --muted: #8a828a;
   --red: #c9252d;

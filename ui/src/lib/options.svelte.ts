@@ -22,9 +22,10 @@ export const options = $state(
     font: "gothic" as keyof typeof FONTS,
     customFont: "",
     size: 26,
-    spacing: 1.8,
+    leading: 1.6,
     isVertical: false,
     isJoined: false,
+    isFocused: false,
   }),
 );
 
