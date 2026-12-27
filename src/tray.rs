@@ -1,5 +1,7 @@
 //! The icon near the clock, its menu and its notifications.
 
+use std::cell::RefCell;
+
 use anyhow::Result;
 use typewriter::config::Output;
 use windows::{
@@ -49,7 +51,7 @@ pub enum Command {
 pub struct Tray {
     window: HWND,
     icon: HICON,
-    tip: String,
+    tip: RefCell<String>,
 }
 
 impl Tray {
@@ -64,7 +66,11 @@ impl Tray {
                 LR_DEFAULTCOLOR,
             )?
         };
-        let tray = Self { window, icon, tip };
+        let tray = Self {
+            window,
+            icon,
+            tip: RefCell::new(tip),
+        };
         tray.show();
         Ok(tray)
     }
@@ -75,9 +81,19 @@ impl Tray {
         let mut data = self.data(NIF_ICON | NIF_MESSAGE | NIF_TIP);
         data.hIcon = self.icon;
         data.uCallbackMessage = WM_TRAY;
-        copy_text(&mut data.szTip, &self.tip);
+        copy_text(&mut data.szTip, &self.tip.borrow());
         unsafe {
             let _ = Shell_NotifyIconW(NIM_ADD, &data);
+        }
+    }
+
+    /// Changes the text that appears when the pointer is over the icon.
+    pub fn set_tip(&self, tip: String) {
+        let mut data = self.data(NIF_TIP);
+        copy_text(&mut data.szTip, &tip);
+        self.tip.replace(tip);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
         }
     }
 
@@ -101,7 +117,8 @@ impl Tray {
     pub fn show_menu(&self, output: Output) -> Result<Option<Command>> {
         unsafe {
             let menu = CreatePopupMenu()?;
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(&self.tip))?;
+            let tip = HSTRING::from(&*self.tip.borrow());
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &tip)?;
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
             AppendMenuW(menu, MF_STRING, OPEN_PAGE, w!("Open page"))?;
             SetMenuDefaultItem(menu, OPEN_PAGE as u32, 0)?;

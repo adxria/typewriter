@@ -6,6 +6,8 @@ const PAGE_SIZE = 200;
 /** After a longer break, new text starts a new session. */
 const SESSION_BREAK = 2 * 60 * 60 * 1000;
 
+const NO_SHORTCUT = "none";
+
 const $ = (id) => document.getElementById(id);
 const list = $("lines");
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
@@ -22,15 +24,17 @@ let joined = localStorage.getItem("joined") === "true";
 
 // ---- Changes from the app ----
 
+/** Returns whether it worked. */
 async function loadSettings() {
   const response = await fetch("/api/settings").catch(() => null);
   // The notice about the missing app appears as soon as connecting fails.
-  if (!response) return;
+  if (!response) return false;
   if (response.ok) {
     settings = await response.json();
   } else {
     showMessage(`Could not read the settings: ${await response.text()}`);
   }
+  return response.ok;
 }
 
 // Browsers only allow a few connections to the same address, and each connected
@@ -165,7 +169,9 @@ function render() {
   $("empty").hidden = shown.length > 0;
   $("empty").textContent = lines.size
     ? "All text is hidden. Click a label above to show it."
-    : `Nothing here yet. Press ${settings.shortcut} in a game and drag a box over some text.`;
+    : settings.shortcut === NO_SHORTCUT
+      ? "Nothing here yet. The shortcut is turned off in the settings."
+      : `Nothing here yet. Press ${settings.shortcut} in a game and drag a box over some text.`;
 }
 
 /** Finds out which session each line belongs to. */
@@ -402,7 +408,7 @@ function saveHiddenLabels() {
   localStorage.setItem("hiddenLabels", JSON.stringify([...hiddenLabels]));
 }
 
-// ---- Links ----
+// ---- Settings ----
 
 function addLinkRow({ name, url }) {
   const row = $("link-row").content.firstElementChild.cloneNode(true);
@@ -413,30 +419,105 @@ function addLinkRow({ name, url }) {
   return row;
 }
 
-$("edit-links").onclick = async () => {
-  // The links may have been changed in the settings file.
-  await loadSettings();
-  $("link-error").textContent = "";
+/** The shortcut that would be saved. */
+let shortcut = "";
+/** Identifies the current recording, or null if there is none. */
+let recording = null;
+
+function showShortcut() {
+  $("shortcut").classList.toggle("listening", recording !== null);
+  const isOff = shortcut === NO_SHORTCUT;
+  $("shortcut").textContent = recording ? "Press the new shortcut…" : isOff ? "None" : shortcut;
+  $("shortcut-off").disabled = isOff;
+  $("shortcut-warning").textContent = recording ? "" : warning();
+}
+
+/** The user may choose any shortcut, but should know what it does. */
+function warning() {
+  const keys = shortcut.split("+");
+  const key = keys.at(-1);
+  if (key.startsWith("Mouse")) {
+    return "Some games will still notice this mouse button too.";
+  }
+  const hasModifier = ["Ctrl", "Alt", "Win"].some((name) => keys.includes(name));
+  const isRarelyUsed = /^(none|F\d+|Key\d+|PrintScreen|Pause|Insert|ScrollLock|Menu)$/.test(key);
+  if (hasModifier || isRarelyUsed) return "";
+  return `While typewriter is running, ${shortcut} will not work in other programs, so you cannot type with it. Add Ctrl, Alt or Win to avoid that.`;
+}
+
+/** Browsers do not see every key, so the app listens for the shortcut. */
+async function recordShortcut() {
+  const current = {};
+  recording = current;
+  showShortcut();
+  const response = await fetch("/api/shortcut", { method: "POST" }).catch(() => null);
+  if (recording !== current) return;
+  if (response?.status === 200) shortcut = await response.json();
+  recording = null;
+  showShortcut();
+}
+
+function stopRecording() {
+  if (!recording) return;
+  recording = null;
+  showShortcut();
+  fetch("/api/shortcut", { method: "DELETE", keepalive: true }).catch(() => {});
+}
+
+async function openSettings() {
+  // They may have been changed in the menu of the app or in the file.
+  if ($("settings").open || !(await loadSettings())) return;
+  shortcut = settings.shortcut;
+  showShortcut();
+  $("output").value = settings.output;
+  $("language").value = settings.language;
+  $("port").value = settings.port;
   $("link-rows").replaceChildren();
   settings.links.forEach(addLinkRow);
-  $("links").showModal();
-};
-$("add-link").onclick = () => addLinkRow({ name: "", url: "" }).querySelector("input").focus();
-$("cancel-links").onclick = () => $("links").close();
-$("links").querySelector("form").onsubmit = async (event) => {
-  event.preventDefault();
-  const links = [...$("link-rows").children].map((row) => ({
-    name: row.querySelector("[name=name]").value.trim(),
-    url: row.querySelector("[name=url]").value.trim(),
-  }));
-  const error = await send("PUT", "/api/links", links);
+  $("settings-error").textContent = "";
+  $("settings").showModal();
+}
+
+async function saveSettings() {
+  const changed = {
+    shortcut,
+    output: $("output").value,
+    language: $("language").value,
+    port: $("port").valueAsNumber,
+    links: [...$("link-rows").children].map((row) => ({
+      name: row.querySelector("[name=name]").value.trim(),
+      url: row.querySelector("[name=url]").value.trim(),
+    })),
+  };
+  const error = await send("PUT", "/api/settings", changed);
   if (error) {
-    $("link-error").textContent = `Could not save: ${error}`;
+    $("settings-error").textContent = `Could not save: ${error}`;
     return;
   }
-  settings.links = links;
-  $("links").close();
+  $("settings").close();
+  if (changed.port !== Number(location.port)) {
+    // The page has moved to a new address.
+    disconnect();
+    location.port = changed.port;
+    return;
+  }
+  settings = { ...settings, ...changed };
   render();
+}
+
+$("open-settings").onclick = openSettings;
+$("shortcut").onclick = () => (recording ? stopRecording() : recordShortcut());
+// The keys are only meant for the shortcut while the user is looking at it.
+$("shortcut").onblur = stopRecording;
+$("shortcut-off").onclick = () => {
+  shortcut = NO_SHORTCUT;
+  showShortcut();
+};
+$("add-link").onclick = () => addLinkRow({ name: "", url: "" }).querySelector("input").focus();
+$("cancel-settings").onclick = () => $("settings").close();
+$("settings").querySelector("form").onsubmit = (event) => {
+  event.preventDefault();
+  saveSettings();
 };
 
 // ---- Start ----
@@ -471,3 +552,8 @@ addEventListener("focus", connectIfUsed);
 
 await loadSettings();
 connectIfUsed();
+// The menu of the app opens this address.
+if (location.hash === "#settings") {
+  history.replaceState(null, "", "/");
+  openSettings();
+}

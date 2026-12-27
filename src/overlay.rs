@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use anyhow::Result;
 use image::RgbaImage;
+use typewriter::shortcut::UNASSIGNED_KEY;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -35,9 +36,6 @@ use windows::{
 use crate::canvas::{Canvas, Desktop};
 
 const CLASS_NAME: PCWSTR = w!("typewriter-overlay");
-
-/// No keyboard has this key, so pressing it has no effect in any program.
-const UNASSIGNED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
 
 /// Smaller boxes are treated as an accidental click.
 const MIN_SIZE: i32 = 5;
@@ -163,7 +161,7 @@ unsafe fn title_at(place: POINT) -> Option<String> {
 }
 
 /// Windows only lets a program come to the front right after it has received
-/// input. A shortcut that arrives as raw input does not count, but input that the
+/// input. A shortcut that a hook has caught does not count, but input that the
 /// program sends itself does.
 unsafe fn take_focus(window: HWND) {
     unsafe {
@@ -171,22 +169,25 @@ unsafe fn take_focus(window: HWND) {
         if GetForegroundWindow() == window {
             return;
         }
-        let key = |flags| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: UNASSIGNED_KEY,
-                    dwFlags: flags,
-                    ..Default::default()
-                },
-            },
-        };
-        SendInput(
-            &[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)],
-            size_of::<INPUT>() as i32,
-        );
+        send_unassigned_key();
         let _ = SetForegroundWindow(window);
     }
+}
+
+/// Counts as input, but does nothing in any program.
+pub fn send_unassigned_key() {
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(UNASSIGNED_KEY),
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let keys = [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)];
+    unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
 }
 
 /// Cancels the selection if one is going on.

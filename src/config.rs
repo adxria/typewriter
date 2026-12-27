@@ -9,15 +9,19 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, ser::to_document, value};
 
-use crate::{ocr::Language, shortcut::Shortcut};
+use crate::{
+    ocr::Language,
+    shortcut::{self, Shortcut},
+};
 
-const DEFAULT_CONFIG: &str = r#"# typewriter settings. Restart typewriter after changing them.
+const DEFAULT_CONFIG: &str = r#"# typewriter settings. It is easier to change them on the page. After changing
+# them here, restart typewriter.
 
-# Freezes the screen so you can drag a box over the text you want.
-# Combine Ctrl, Alt, Shift and Win with a letter, a digit, F1 to F24, Space,
-# Insert, Delete, Home, End, PageUp, PageDown, Pause or PrintScreen.
+# Freezes the screen so you can drag a box over the text you want. Combine Ctrl,
+# Alt, Shift and Win with a key such as Q, F8, `, PageUp, Numpad5, MouseMiddle,
+# Mouse4 or Mouse5. The page can record any other key. "none" turns it off.
 shortcut = "Alt+Q"
 
 # "ja" fixes typical mistakes in Japanese text and leaves out furigana.
@@ -32,8 +36,7 @@ output = "both"
 # already uses it.
 port = 7373
 
-# The links next to each text. The page can change them too. {text} is replaced
-# with the text.
+# The links next to each text. {text} is replaced with the text.
 [[links]]
 name = "Translate"
 url = "https://translate.google.com/?sl=auto&op=translate&text={text}"
@@ -47,11 +50,11 @@ name = "Claude"
 url = "https://claude.ai/new?q=I am learning a language with games. Translate this text and explain its words and grammar: {text}"
 "#;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    #[serde(default = "default_shortcut")]
-    pub shortcut: Shortcut,
+    #[serde(default = "default_shortcut", with = "shortcut::or_none")]
+    pub shortcut: Option<Shortcut>,
     #[serde(default)]
     pub language: Language,
     #[serde(default)]
@@ -63,7 +66,7 @@ pub struct Config {
 }
 
 /// Where grabbed text goes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Output {
     Page,
@@ -80,14 +83,14 @@ pub struct Link {
     pub url: String,
 }
 
-fn default_shortcut() -> Shortcut {
-    Shortcut {
+fn default_shortcut() -> Option<Shortcut> {
+    Some(Shortcut {
         alt: true,
         ctrl: false,
         shift: false,
         win: false,
         key: b'Q'.into(),
-    }
+    })
 }
 
 fn default_port() -> u16 {
@@ -111,14 +114,6 @@ impl Output {
 
     pub fn to_clipboard(self) -> bool {
         self != Self::Page
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Page => "page",
-            Self::Clipboard => "clipboard",
-            Self::Both => "both",
-        }
     }
 }
 
@@ -164,32 +159,16 @@ impl Config {
 
     fn parse(text: &str) -> Result<Self> {
         let config: Self = toml_edit::de::from_str(without_mark(text))?;
-        // Browsers treat port 80 differently, and port 0 is a random one.
-        ensure!(config.port >= 1024, "the port must be 1024 or higher");
-        check_links(&config.links)?;
+        config.check()?;
         Ok(config)
     }
-}
 
-pub fn save_output(path: &Path, output: Output) -> Result<()> {
-    change(path, "output", value(output.name()))
-}
-
-pub fn save_links(path: &Path, links: &[Link]) -> Result<()> {
-    check_links(links)?;
-    let mut tables = ArrayOfTables::new();
-    for link in links {
-        let mut table = Table::new();
-        table["name"] = value(&link.name);
-        table["url"] = value(&link.url);
-        tables.push(table);
+    /// Finds mistakes that the types allow.
+    pub fn check(&self) -> Result<()> {
+        // Browsers treat port 80 differently, and port 0 is a random one.
+        ensure!(self.port >= 1024, "the port must be 1024 or higher");
+        check_links(&self.links)
     }
-    let links = if links.is_empty() {
-        value(toml_edit::Array::new())
-    } else {
-        Item::ArrayOfTables(tables)
-    };
-    change(path, "links", links)
 }
 
 fn check_links(links: &[Link]) -> Result<()> {
@@ -203,33 +182,65 @@ fn check_links(links: &[Link]) -> Result<()> {
     Ok(())
 }
 
-/// Changes one setting and leaves everything else in the file as it is.
-fn change(path: &Path, key: &str, item: Item) -> Result<()> {
+/// Changes some settings and leaves everything else in the file as it is.
+pub fn update(path: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
     // The page and the menu can both change settings.
     static LOCK: Mutex<()> = Mutex::new(());
     let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
 
     let text =
         fs::read_to_string(path).with_context(|| format!("could not open {}", path.display()))?;
-    let changed = with_change(&text, key, item)
-        .with_context(|| format!("there is a mistake in {}", path.display()))?;
-    fs::write(path, changed).with_context(|| format!("could not write {}", path.display()))
+    let mistake = || format!("there is a mistake in {}", path.display());
+    let old = Config::parse(&text).with_context(mistake)?;
+    let mut document: DocumentMut = without_mark(&text).parse().with_context(mistake)?;
+    let mut new = old.clone();
+    change(&mut new);
+    new.check()?;
+
+    let old = to_document(&old)?;
+    for (key, item) in to_document(&new)?.iter() {
+        if item.to_string() != old[key].to_string() {
+            let item = match key {
+                "links" => link_tables(&new.links),
+                _ => item.clone(),
+            };
+            replace(&mut document, key, item);
+        }
+    }
+    fs::write(path, document.to_string())
+        .with_context(|| format!("could not write {}", path.display()))
 }
 
-fn with_change(text: &str, key: &str, mut item: Item) -> Result<String> {
-    let mut document: DocumentMut = without_mark(text).parse()?;
-    // The comment above a list of tables belongs to its first table.
-    if let Some(old) = document.get(key).and_then(first_table)
-        && let Some(new) = item
-            .as_array_of_tables_mut()
-            .and_then(|tables| tables.get_mut(0))
-    {
-        *new.decor_mut() = old.decor().clone();
+fn link_tables(links: &[Link]) -> Item {
+    if links.is_empty() {
+        return value(Array::new());
+    }
+    let mut tables = ArrayOfTables::new();
+    for link in links {
+        let mut table = Table::new();
+        table["name"] = value(&link.name);
+        table["url"] = value(&link.url);
+        tables.push(table);
+    }
+    Item::ArrayOfTables(tables)
+}
+
+/// Keeps the comments around the old value.
+fn replace(document: &mut DocumentMut, key: &str, mut item: Item) {
+    if let Some(old) = document.get(key) {
+        if let (Some(old), Some(new)) = (old.as_value(), item.as_value_mut()) {
+            *new.decor_mut() = old.decor().clone();
+        }
+        // The comment above a list of tables belongs to its first table.
+        if let Some(old) = first_table(old)
+            && let Some(new) = item
+                .as_array_of_tables_mut()
+                .and_then(|tables| tables.get_mut(0))
+        {
+            *new.decor_mut() = old.decor().clone();
+        }
     }
     document[key] = item;
-    let changed = document.to_string();
-    Config::parse(&changed)?;
-    Ok(changed)
 }
 
 fn first_table(item: &Item) -> Option<&Table> {
@@ -250,16 +261,13 @@ mod tests {
     fn default_file_matches_the_built_in_defaults() {
         let written = Config::parse(DEFAULT_CONFIG).unwrap();
         let built_in = Config::parse("").unwrap();
-        assert_eq!(written.shortcut, built_in.shortcut);
-        assert_eq!(written.language, built_in.language);
-        assert_eq!(written.output, built_in.output);
-        assert_eq!(written.port, built_in.port);
-        assert_eq!(written.links, built_in.links);
+        assert_eq!(written, built_in);
     }
 
     #[test]
     fn reports_mistakes() {
-        assert!(Config::parse("shortcut = \"Q\"").is_err());
+        assert!(Config::parse("shortcut = \"Alt\"").is_err());
+        assert!(Config::parse("shortcut = \"\"").is_err());
         assert!(Config::parse("shortcutt = \"Alt+Q\"").is_err());
         assert!(Config::parse("output = \"printer\"").is_err());
         assert!(Config::parse("port = 80").is_err());
@@ -278,20 +286,30 @@ mod tests {
             url: "https://example.com/?q=\"{text}\"".to_owned(),
         };
 
-        save_links(&path, std::slice::from_ref(&link)).unwrap();
-        save_output(&path, Output::Page).unwrap();
+        update(&path, |config| config.links = vec![link.clone()]).unwrap();
+        update(&path, |config| config.output = Output::Page).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("# my notes") && text.contains("# easy"));
+        assert!(!text.contains("port") && !text.contains("language"));
         let config = Config::parse(&text).unwrap();
-        assert_eq!(config.shortcut.to_string(), "F9");
+        assert_eq!(config.shortcut, "F9".parse().ok());
         assert_eq!(config.output, Output::Page);
         assert_eq!(config.links, [link]);
 
-        save_links(&path, &[]).unwrap();
-        save_output(&path, Output::Both).unwrap();
-        let config = Config::parse(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(config.output, Output::Both);
-        assert!(config.links.is_empty());
+        let new = Config {
+            shortcut: None,
+            language: Language::Other,
+            output: Output::Both,
+            port: 8000,
+            links: Vec::new(),
+        };
+        update(&path, |config| *config = new.clone()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# my notes") && text.contains("# easy"));
+        assert_eq!(Config::parse(&text).unwrap(), new);
+
+        assert!(update(&path, |config| config.port = 80).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
@@ -299,8 +317,11 @@ mod tests {
         let folder = TestFolder::new();
         let path = folder.path.join("config.toml");
         fs::write(&path, DEFAULT_CONFIG).unwrap();
-        save_links(&path, &default_links()[1..]).unwrap();
-        save_output(&path, Output::Clipboard).unwrap();
+        update(&path, |config| {
+            config.links.remove(0);
+            config.output = Output::Clipboard;
+        })
+        .unwrap();
         let text = fs::read_to_string(&path).unwrap();
         let config = Config::parse(&text).unwrap();
         assert_eq!(config.output, Output::Clipboard);

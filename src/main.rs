@@ -4,6 +4,7 @@ mod canvas;
 mod clipboard;
 mod hotkey;
 mod overlay;
+mod post;
 mod reader;
 mod tray;
 
@@ -17,7 +18,9 @@ use anyhow::{Context, Error, Result, ensure};
 use typewriter::{
     config::{self, Config, Output, Paths},
     history::{History, NewLine, Source},
-    server::{self, Page},
+    ocr::Language,
+    server::{Event, Page},
+    shortcut::Shortcut,
 };
 use windows::{
     Win32::{
@@ -29,7 +32,7 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
                 MB_ICONERROR, MSG, MessageBoxW, PostQuitMessage, RegisterClassW,
-                RegisterWindowMessageW, SW_SHOWNORMAL, TranslateMessage, WINDOW_EX_STYLE,
+                RegisterWindowMessageW, SW_SHOWNORMAL, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
                 WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
             },
         },
@@ -37,9 +40,13 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-use hotkey::Hotkey;
+use hotkey::{Hotkey, Task, WM_SHORTCUT};
+use post::Target;
 use reader::{Reader, Report, WM_REPORT};
 use tray::{Command, Tray, WM_TRAY};
+
+/// Posted to the window with an [`Event`] when the page wants something.
+const WM_PAGE: u32 = WM_APP + 3;
 
 struct App {
     window: HWND,
@@ -48,9 +55,10 @@ struct App {
     hotkey: Hotkey,
     reader: Reader,
     history: Arc<History>,
+    language: Cell<Language>,
     output: Cell<Output>,
-    /// The address of the page, or why there is none.
-    page: Result<String>,
+    /// The page, or why there is none.
+    page: Result<Arc<Page>>,
     /// The second click of a double-click is not over yet.
     is_double_click: Cell<bool>,
     taskbar_restarted: u32,
@@ -84,40 +92,36 @@ fn run() -> Result<()> {
         let history = Arc::new(History::open(paths.history.clone())?);
         overlay::register();
         let window = create_window()?;
-        let page = Page {
-            history: history.clone(),
-            config: paths.config.clone(),
-            shortcut: config.shortcut.clone(),
-            language: config.language,
-        };
-        let page = server::start(page, config.port)
-            .map(|address| format!("http://{address}"))
-            .with_context(|| {
-                format!(
-                    "Another program may already use port {}. Choose a different one in the settings.",
-                    config.port
-                )
-            });
+        let target = Target::window(window);
+        let page = Page::start(
+            history.clone(),
+            paths.config.clone(),
+            config.port,
+            move |event| target.post::<Event>(WM_PAGE, event),
+        )
+        .with_context(|| {
+            format!(
+                "Another program may already use port {}. Choose a different one in the settings.",
+                config.port
+            )
+        });
         let app = App {
             window,
-            tray: Tray::new(window, format!("typewriter: {}", config.shortcut))?,
-            hotkey: Hotkey::register(window, config.shortcut.clone())?,
-            reader: Reader::start(paths.screen_ai.clone(), config.language, window),
+            tray: Tray::new(window, tip(config.shortcut.as_ref()))?,
+            hotkey: Hotkey::start(target, config.shortcut)?,
+            reader: Reader::start(paths.screen_ai.clone(), target),
             history,
+            language: Cell::new(config.language),
             output: Cell::new(config.output),
             page,
             is_double_click: Cell::new(false),
             paths,
             taskbar_restarted: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
-        if app.hotkey.taken {
-            app.tray.notify(
-                &format!("{} is already taken", config.shortcut),
-                "Another program uses this shortcut too. Choose a different one in the settings.",
-            );
+
+        if let Err(error) = &app.page {
+            app.complain("The page does not work", error);
         }
-        // Tells the user if there is no page.
-        app.page_address();
         APP.with(|cell| cell.set(app).ok().context("the app was started twice"))?;
 
         let mut message = MSG::default();
@@ -127,6 +131,13 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn tip(shortcut: Option<&Shortcut>) -> String {
+    match shortcut {
+        Some(shortcut) => format!("typewriter: {shortcut}"),
+        None => "typewriter: shortcut turned off".to_owned(),
+    }
 }
 
 unsafe fn create_window() -> Result<HWND> {
@@ -174,8 +185,13 @@ unsafe extern "system" fn window_proc(
 impl App {
     fn handle(&self, message: u32, lparam: LPARAM) -> bool {
         match message {
-            _ if self.hotkey.is_pressed(message, lparam) => self.grab(),
-            WM_REPORT => self.deliver(unsafe { reader::take_report(lparam) }),
+            WM_SHORTCUT => self.grab(),
+            WM_REPORT => self.deliver(unsafe { post::take::<Report>(lparam) }),
+            WM_PAGE => match unsafe { post::take::<Event>(lparam) } {
+                Event::Changed(config) => self.apply(config),
+                Event::Record(answer) => self.hotkey.send(Task::Record(answer)),
+                Event::StopRecording => self.hotkey.send(Task::StopRecording),
+            },
             WM_TRAY => match lparam.0 as u32 {
                 WM_LBUTTONDBLCLK => self.is_double_click.set(true),
                 WM_LBUTTONUP if !self.is_double_click.take() => self.open_page(),
@@ -195,12 +211,15 @@ impl App {
     }
 
     fn grab(&self) {
+        // Letting go of Alt or Win alone would open a menu, and the other
+        // programs did not get the rest of the shortcut.
+        overlay::send_unassigned_key();
         // Pressing the shortcut again closes the frozen screen.
         if overlay::cancel() {
             return;
         }
         match overlay::select() {
-            Ok(Some(selection)) => self.reader.read(selection),
+            Ok(Some(selection)) => self.reader.read(selection, self.language.get()),
             Ok(None) => {}
             Err(error) => self.complain("Could not freeze the screen", &error),
         }
@@ -238,25 +257,38 @@ impl App {
         self.tray.notify(title, &format!("{error:#}"));
     }
 
-    fn page_address(&self) -> Option<HSTRING> {
-        match &self.page {
-            Ok(address) => Some(address.into()),
-            Err(error) => {
-                self.complain("The page does not work", error);
-                None
-            }
-        }
+    /// The page has saved these settings already.
+    fn apply(&self, config: Config) {
+        self.language.set(config.language);
+        self.output.set(config.output);
+        self.tray.set_tip(tip(config.shortcut.as_ref()));
+        self.hotkey.send(Task::Change(config.shortcut));
     }
 
     fn open_page(&self) {
-        let Some(address) = self.page_address() else {
-            return;
-        };
+        match &self.page {
+            Ok(page) => self.open(&format!("http://{}", page.address())),
+            Err(error) => self.complain("The page does not work", error),
+        }
+    }
+
+    fn open_settings(&self) {
+        if let Ok(page) = &self.page {
+            return self.open(&format!("http://{}/#settings", page.address()));
+        }
+        // Without the page, its port can only be changed in the file.
+        if let Err(error) = Process::new("notepad.exe").arg(&self.paths.config).spawn() {
+            self.tray
+                .notify("Could not open the settings", &error.to_string());
+        }
+    }
+
+    fn open(&self, address: &str) {
         let result = unsafe {
             ShellExecuteW(
                 None,
                 w!("open"),
-                &address,
+                &HSTRING::from(address),
                 PCWSTR::null(),
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
@@ -273,7 +305,7 @@ impl App {
 
     fn change_output(&self, output: Output) {
         self.output.set(output);
-        if let Err(error) = config::save_output(&self.paths.config, output) {
+        if let Err(error) = config::update(&self.paths.config, |config| config.output = output) {
             self.complain("Could not save this setting", &error);
         }
     }
@@ -282,12 +314,7 @@ impl App {
         match self.tray.show_menu(self.output.get()) {
             Ok(Some(Command::OpenPage)) => self.open_page(),
             Ok(Some(Command::Output(output))) => self.change_output(output),
-            Ok(Some(Command::Settings)) => {
-                if let Err(error) = Process::new("notepad.exe").arg(&self.paths.config).spawn() {
-                    self.tray
-                        .notify("Could not open the settings", &error.to_string());
-                }
-            }
+            Ok(Some(Command::Settings)) => self.open_settings(),
             Ok(Some(Command::Quit)) => unsafe {
                 let _ = DestroyWindow(self.window);
             },

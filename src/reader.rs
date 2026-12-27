@@ -8,14 +8,11 @@ use std::{
 
 use anyhow::{Result, anyhow, ensure};
 use typewriter::ocr::{self, Language, ScreenAi};
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
-};
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
-use crate::overlay::Selection;
+use crate::{overlay::Selection, post::Target};
 
-/// Posted to the window for every result. Pass its `lparam` to [`take_report`].
+/// Posted to the window with a [`Report`] for every result.
 pub const WM_REPORT: u32 = WM_APP + 1;
 
 pub struct Grab {
@@ -27,33 +24,31 @@ pub struct Grab {
 pub type Report = Result<Grab>;
 
 pub struct Reader {
-    selections: Sender<Selection>,
+    selections: Sender<(Selection, Language)>,
 }
 
 impl Reader {
-    pub fn start(screen_ai: PathBuf, language: Language, window: HWND) -> Self {
-        let (selections, queue) = mpsc::channel::<Selection>();
-        // Window handles are plain numbers that any thread may post to.
-        let window = window.0 as isize;
+    pub fn start(screen_ai: PathBuf, window: Target) -> Self {
+        let (selections, queue) = mpsc::channel::<(Selection, Language)>();
         thread::spawn(move || {
             let mut engine = load(&screen_ai);
             if let Err(error) = &engine {
-                report(window, Err(anyhow!("{error:#}")));
+                window.post::<Report>(WM_REPORT, Err(anyhow!("{error:#}")));
             }
-            for Selection { picture, game } in queue {
+            for (Selection { picture, game }, language) in queue {
                 let result = match &mut engine {
                     Ok(engine) => ocr::read(engine, &picture, language),
                     Err(error) => Err(anyhow!("{error:#}")),
                 };
-                report(window, result.map(|text| Grab { text, game }));
+                window.post::<Report>(WM_REPORT, result.map(|text| Grab { text, game }));
             }
         });
         Self { selections }
     }
 
-    pub fn read(&self, selection: Selection) {
+    pub fn read(&self, selection: Selection, language: Language) {
         // This only fails if the thread has crashed.
-        let _ = self.selections.send(selection);
+        let _ = self.selections.send((selection, language));
     }
 }
 
@@ -64,20 +59,4 @@ fn load(folder: &Path) -> Result<ScreenAi> {
         folder.display()
     );
     ScreenAi::load(folder)
-}
-
-fn report(window: isize, report: Report) {
-    let report = Box::into_raw(Box::new(report));
-    unsafe {
-        let window = HWND(window as *mut _);
-        if PostMessageW(Some(window), WM_REPORT, WPARAM(0), LPARAM(report as isize)).is_err() {
-            drop(Box::from_raw(report));
-        }
-    }
-}
-
-/// # Safety
-/// `lparam` must come from a [`WM_REPORT`] message and may only be used once.
-pub unsafe fn take_report(lparam: LPARAM) -> Report {
-    unsafe { *Box::from_raw(lparam.0 as *mut Report) }
 }

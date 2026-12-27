@@ -6,21 +6,25 @@
 
 use std::{
     io::{Read, Write},
+    mem,
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, mpsc::RecvTimeoutError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{self, RecvTimeoutError, Sender},
+    },
     thread,
     time::Duration,
 };
 
 use anyhow::{Error, Result, anyhow};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tiny_http::{Header, Method, Request, Response, Server};
+use serde_json::Value;
+use tiny_http::{Method, Request, Server, StatusCode};
 
 use crate::{
-    config::{self, Config, Link},
+    config::{self, Config},
     history::{History, NewLine, Source},
-    ocr::Language,
     shortcut::Shortcut,
 };
 
@@ -31,6 +35,9 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 
 const RESTART_DELAY: Duration = Duration::from_millis(200);
 
+/// How long the user has for pressing a new shortcut.
+const RECORDING_TIME: Duration = Duration::from_secs(10);
+
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const SCRIPT: &str = "text/javascript; charset=utf-8";
@@ -38,20 +45,30 @@ const PNG: &str = "image/png";
 const JSON: &str = "application/json";
 const TEXT: &str = "text/plain; charset=utf-8";
 
+/// Part of every answer. Connections must not stay open after it: requests on
+/// them would never be answered once the port has changed.
+const HEADERS: &str = "Connection: close\r\n\
+    Cache-Control: no-store\r\n\
+    X-Content-Type-Options: nosniff\r\n\
+    Content-Security-Policy: script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\n";
+
 pub struct Page {
-    pub history: Arc<History>,
-    /// The file with the links, which the page can change.
-    pub config: PathBuf,
-    pub shortcut: Shortcut,
-    pub language: Language,
+    history: Arc<History>,
+    /// The file with the settings, which the page can change.
+    config: PathBuf,
+    tell: Box<dyn Fn(Event) + Send + Sync>,
+    /// Replaced when the port changes.
+    server: Mutex<Arc<Server>>,
 }
 
-/// What the page needs to know.
-#[derive(Serialize)]
-struct Settings<'a> {
-    shortcut: &'a Shortcut,
-    language: Language,
-    links: Vec<Link>,
+/// What the page wants from the app.
+pub enum Event {
+    /// The user has saved new settings. They are in the file already.
+    Changed(Config),
+    /// Send the next shortcut that the user presses. Dropping the sender means
+    /// that the user has cancelled.
+    Record(Sender<Shortcut>),
+    StopRecording,
 }
 
 #[derive(Deserialize)]
@@ -65,35 +82,104 @@ struct Reply {
     body: Vec<u8>,
 }
 
-/// Serves the page in the background and returns its address.
-pub fn start(page: Page, port: u16) -> Result<SocketAddr> {
+fn listen(port: u16) -> Result<Arc<Server>> {
     let server = Server::http((Ipv4Addr::LOCALHOST, port)).map_err(|error| anyhow!("{error}"))?;
-    let address = server
-        .server_addr()
-        .to_ip()
-        .ok_or_else(|| anyhow!("the server has no address"))?;
-    let page = Arc::new(page);
-    thread::spawn(move || {
-        let mut server = Ok(server);
-        loop {
-            if let Ok(server) = server {
-                page.serve(&server, address.port());
-            }
-            // The server gives up after a single failed connection.
-            thread::sleep(RESTART_DELAY);
-            server = Server::http(address);
-        }
-    });
-    Ok(address)
+    Ok(Arc::new(server))
+}
+
+fn address_of(server: &Server) -> SocketAddr {
+    let address = server.server_addr().to_ip();
+    address.expect("the server listens on an IP address")
 }
 
 impl Page {
-    fn serve(self: &Arc<Self>, server: &Server, port: u16) {
+    /// Serves the page in the background. `tell` is called from any thread.
+    pub fn start(
+        history: Arc<History>,
+        config: PathBuf,
+        port: u16,
+        tell: impl Fn(Event) + Send + Sync + 'static,
+    ) -> Result<Arc<Self>> {
+        let page = Arc::new(Self {
+            history,
+            config,
+            tell: Box::new(tell),
+            server: Mutex::new(listen(port)?),
+        });
+        let running = page.clone();
+        thread::spawn(move || {
+            loop {
+                let server = running.server().clone();
+                running.serve(&server);
+                running.replace_stopped(&server);
+            }
+        });
+        Ok(page)
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        address_of(&self.server())
+    }
+
+    fn server(&self) -> MutexGuard<'_, Arc<Server>> {
+        self.server.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn serve(self: &Arc<Self>, server: &Server) {
+        let port = address_of(server).port();
         for request in server.incoming_requests() {
             let page = self.clone();
             // A slow program must not keep the others waiting.
             thread::spawn(move || page.handle(request, port));
         }
+    }
+
+    /// The server gives up after a single failed connection. If it has stopped
+    /// because the port was changed, the new one is already there.
+    fn replace_stopped(&self, stopped: &Arc<Server>) {
+        loop {
+            {
+                let mut current = self.server();
+                if !Arc::ptr_eq(&current, stopped) {
+                    return;
+                }
+                if let Ok(server) = listen(address_of(stopped).port()) {
+                    *current = server;
+                    return;
+                }
+            }
+            thread::sleep(RESTART_DELAY);
+        }
+    }
+
+    fn change_settings(&self, new: Config) -> Result<()> {
+        new.check()?;
+        let port = new.port;
+        // Nothing is saved if the new port does not work.
+        let server = if port == self.address().port() {
+            None
+        } else {
+            let used = |_| anyhow!("another program may already use port {port}");
+            Some(listen(port).map_err(used)?)
+        };
+        config::update(&self.config, |config| *config = new.clone())?;
+        if let Some(server) = server {
+            let old = mem::replace(&mut *self.server(), server);
+            old.unblock();
+        }
+        (self.tell)(Event::Changed(new));
+        Ok(())
+    }
+
+    /// Returns nothing if the user has cancelled or does not press anything.
+    fn record_shortcut(&self) -> Option<Shortcut> {
+        let (sender, answer) = mpsc::channel();
+        (self.tell)(Event::Record(sender));
+        let shortcut = answer.recv_timeout(RECORDING_TIME);
+        if shortcut == Err(RecvTimeoutError::Timeout) {
+            (self.tell)(Event::StopRecording);
+        }
+        shortcut.ok()
     }
 
     fn handle(&self, mut request: Request, port: u16) {
@@ -109,19 +195,7 @@ impl Page {
             self.answer(&method, &path, &mut request)
                 .unwrap_or_else(|error| error)
         };
-        let mut response = Response::from_data(reply.body).with_status_code(reply.status);
-        for (name, value) in [
-            ("Content-Type", reply.kind),
-            ("Cache-Control", "no-store"),
-            ("X-Content-Type-Options", "nosniff"),
-            (
-                "Content-Security-Policy",
-                "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-            ),
-        ] {
-            response.add_header(Header::from_bytes(name, value).expect("the header is valid"));
-        }
-        let _ = request.respond(response);
+        let _ = reply.send(request);
     }
 
     fn answer(&self, method: &Method, path: &str, request: &mut Request) -> Result<Reply, Reply> {
@@ -131,17 +205,21 @@ impl Page {
             (Method::Get, "/page.css") => Ok(Reply::new(CSS, include_bytes!("../page/page.css"))),
             (Method::Get, "/page.js") => Ok(Reply::new(SCRIPT, include_bytes!("../page/page.js"))),
             (Method::Get, "/icon.png") => Ok(Reply::new(PNG, include_bytes!("../assets/icon.png"))),
-            (Method::Get, "/api/settings") => {
-                let settings = Settings {
-                    shortcut: &self.shortcut,
-                    language: self.language,
-                    links: Config::load(&self.config)?.links,
-                };
-                Reply::json(200, &settings)
+            (Method::Get, "/api/settings") => Reply::json(200, &Config::load(&self.config)?),
+            (Method::Post, "/api/shortcut") => match self.record_shortcut() {
+                Some(shortcut) => Reply::json(200, &shortcut),
+                None => Ok(Reply::done()),
+            },
+            (Method::Delete, "/api/shortcut") => {
+                (self.tell)(Event::StopRecording);
+                Ok(Reply::done())
             }
-            (Method::Put, "/api/links") => {
-                let links: Vec<Link> = read_json(request)?;
-                config::save_links(&self.config, &links)?;
+            (Method::Put, "/api/settings") => {
+                // In two steps, so that a mistake in a setting is described
+                // without its position in the JSON.
+                let new: Value = read_json(request)?;
+                let new: Config = serde_json::from_value(new).map_err(Error::from)?;
+                self.change_settings(new)?;
                 Ok(Reply::done())
             }
             (Method::Post, "/api/lines") => {
@@ -174,12 +252,9 @@ impl Page {
     fn send_events(&self, request: Request) -> std::io::Result<()> {
         let events = self.history.listen();
         let mut page = request.into_writer();
-        page.write_all(
-            b"HTTP/1.1 200 OK\r\n\
-            Content-Type: text/event-stream\r\n\
-            Cache-Control: no-store\r\n\
-            Connection: close\r\n\r\n\
-            retry: 1000\n\n",
+        write!(
+            page,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{HEADERS}\r\nretry: 1000\n\n"
         )?;
         loop {
             match events.recv_timeout(HEARTBEAT) {
@@ -221,6 +296,19 @@ impl Reply {
             status,
             ..Self::new(TEXT, text.as_bytes())
         }
+    }
+
+    fn send(self, request: Request) -> std::io::Result<()> {
+        let Self { status, kind, body } = self;
+        let reason = StatusCode(status).default_reason_phrase();
+        let length = body.len();
+        let mut writer = request.into_writer();
+        write!(
+            writer,
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n{HEADERS}\r\n"
+        )?;
+        writer.write_all(&body)?;
+        writer.flush()
     }
 }
 
@@ -279,37 +367,43 @@ mod tests {
     use std::{
         fs,
         io::{BufRead, BufReader},
-        net::TcpStream,
+        net::{TcpListener, TcpStream},
+        sync::mpsc::Receiver,
     };
 
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::{config::Link, ocr::Language, test_folder::TestFolder};
 
     struct App {
         address: SocketAddr,
         folder: TestFolder,
+        events: Receiver<Event>,
     }
 
     impl App {
         fn start() -> Self {
-            let mut app = Self {
-                address: (Ipv4Addr::LOCALHOST, 0).into(),
-                folder: TestFolder::new(),
-            };
-            app.address = app.start_page(0).unwrap();
-            app
+            let folder = TestFolder::new();
+            let config = folder.path.join("config.toml");
+            fs::write(&config, "").unwrap();
+            let history = History::open(folder.path.join("history.jsonl")).unwrap();
+            let (sender, events) = mpsc::channel();
+            let page = Page::start(Arc::new(history), config, 0, move |event| {
+                let _ = sender.send(event);
+            });
+            Self {
+                address: page.unwrap().address(),
+                folder,
+                events,
+            }
         }
 
-        fn start_page(&self, port: u16) -> Result<SocketAddr> {
-            let config = self.folder.path.join("config.toml");
-            fs::write(&config, "").unwrap();
-            let page = Page {
-                history: Arc::new(History::open(self.folder.path.join("history.jsonl")).unwrap()),
-                config,
-                shortcut: "Alt+Q".parse()?,
-                language: Language::Japanese,
-            };
-            start(page, port)
+        fn config(&self) -> Config {
+            Config::load(&self.folder.path.join("config.toml")).unwrap()
+        }
+
+        fn change_settings(&self, config: &Config) -> (u16, String) {
+            let body = serde_json::to_string(config).unwrap();
+            self.send("PUT /api/settings", "", &body)
         }
 
         fn connect(&self, request: &str, headers: &str, body: &str) -> BufReader<TcpStream> {
@@ -406,21 +500,90 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_used_port() {
+    fn changes_settings() {
         let app = App::start();
-        assert!(app.start_page(app.address.port()).is_err());
+        let mut new = Config {
+            shortcut: "Ctrl+F8".parse().ok(),
+            language: Language::Other,
+            port: app.address.port(),
+            links: vec![Link {
+                name: "辞書".to_owned(),
+                url: "https://example.com/{text}".to_owned(),
+            }],
+            ..app.config()
+        };
+        assert_eq!(app.change_settings(&new).0, 204);
+        assert_eq!(app.config(), new);
+        assert!(matches!(app.events.try_recv(), Ok(Event::Changed(config)) if config == new));
+        let shown = app.send("GET /api/settings", "", "").1;
+        assert!(shown.contains(r#""shortcut":"Ctrl+F8""#) && shown.contains("辞書"));
+
+        let saved = new.clone();
+        new.links[0].url = "javascript:alert(1)".to_owned();
+        assert_eq!(app.change_settings(&new).0, 400);
+        let wrong = serde_json::to_string(&saved)
+            .unwrap()
+            .replace("Ctrl+F8", "Ctrl");
+        let (status, answer) = app.send("PUT /api/settings", "", &wrong);
+        assert_eq!(status, 400);
+        assert!(answer.ends_with("for example Alt+Q"), "{answer}");
+        assert_eq!(app.config(), saved);
+        assert!(app.events.try_recv().is_err());
     }
 
     #[test]
-    fn saves_links() {
+    fn records_a_shortcut() {
         let app = App::start();
-        let links = r#"[{"name":"辞書","url":"https://example.com/{text}"}]"#;
-        assert_eq!(app.send("PUT /api/links", "", links).0, 204);
-        assert!(app.send("GET /api/settings", "", "").1.contains(links));
-        let config = fs::read_to_string(app.folder.path.join("config.toml")).unwrap();
-        assert!(config.contains("https://example.com/{text}"));
-        let bad = r#"[{"name":"a","url":"javascript:alert(1)"}]"#;
-        assert_eq!(app.send("PUT /api/links", "", bad).0, 400);
+        let press = |answer: Option<Shortcut>| {
+            let request = app.connect("POST /api/shortcut", "", "");
+            let Ok(Event::Record(sender)) = app.events.recv_timeout(Duration::from_secs(5)) else {
+                panic!("nobody asked for a shortcut");
+            };
+            if let Some(answer) = answer {
+                sender.send(answer).unwrap();
+            }
+            drop(sender);
+            request.lines().map(Result::unwrap).collect::<String>()
+        };
+        let answer = press("Ctrl+F8".parse().ok());
+        assert!(answer.contains("200 OK") && answer.ends_with("\"Ctrl+F8\""));
+        assert!(press(None).contains(" 204 "));
+
+        assert_eq!(app.send("DELETE /api/shortcut", "", "").0, 204);
+        assert!(matches!(app.events.try_recv(), Ok(Event::StopRecording)));
+        let other = "Origin: https://example.com\r\n";
+        assert_eq!(app.send("POST /api/shortcut", other, "").0, 403);
+        assert!(app.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn moves_to_another_port() {
+        let mut app = App::start();
+        let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let old = app.address;
+        let new = other.local_addr().unwrap();
+        let config = Config {
+            port: new.port(),
+            ..app.config()
+        };
+        let (status, answer) = app.change_settings(&config);
+        assert_eq!(status, 400, "{answer}");
+        assert_ne!(app.config().port, new.port());
+        assert_eq!(app.send("GET /", "", "").0, 200);
+
+        drop(other);
+        let (status, answer) = app.change_settings(&config);
+        assert_eq!(status, 204);
+        assert!(answer.contains("Connection: close"));
+        assert_eq!(app.config().port, new.port());
+        app.address = new;
+        assert_eq!(app.send("POST /api/lines", "", NEW).0, 201);
+        // The old port becomes free for other programs.
+        let is_free = (0..50).any(|_| {
+            thread::sleep(Duration::from_millis(100));
+            TcpListener::bind(old).is_ok()
+        });
+        assert!(is_free);
     }
 
     #[test]

@@ -16,7 +16,7 @@
     <label title="Show text without the line breaks of the game">
       <input type="checkbox" id="join"> Join lines
     </label>
-    <button id="edit-links">Links</button>
+    <button id="open-settings">Settings</button>
   </header>
 
   <p id="notice" role="status" hidden></p>
@@ -34,15 +34,55 @@
     <button>Undo</button>
   </div>
 
-  <dialog id="links">
+  <dialog id="settings" aria-labelledby="settings-title">
     <form method="dialog">
-      <h2>Links</h2>
-      <p>These appear next to each text. <code>{text}</code> in the address is replaced with the text.</p>
-      <div id="link-rows"></div>
-      <button type="button" id="add-link">Add a link</button>
-      <p id="link-error" role="alert"></p>
+      <h2 id="settings-title">Settings</h2>
+
+      <div class="setting">
+        <label for="shortcut">Shortcut</label>
+        <div id="shortcut-row">
+          <button type="button" id="shortcut" title="Click to change"></button>
+          <button type="button" id="shortcut-off">Turn off</button>
+        </div>
+        <p>Freezes the screen so that you can drag a box over some text. Click the field to press a new shortcut. Mouse buttons work too, except left and right.</p>
+        <p id="shortcut-warning" role="status"></p>
+      </div>
+
+      <div class="setting">
+        <label for="output">Send text to</label>
+        <select id="output">
+          <option value="both">Page and clipboard</option>
+          <option value="page">Page only</option>
+          <option value="clipboard">Clipboard only</option>
+        </select>
+        <p>Only text that goes to the page is saved. Text from game mods always does.</p>
+      </div>
+
+      <div class="setting">
+        <label for="language">Language</label>
+        <select id="language">
+          <option value="ja">Japanese</option>
+          <option value="other">Other</option>
+        </select>
+        <p>Japanese fixes typical recognition mistakes and leaves out furigana.</p>
+      </div>
+
+      <div class="setting">
+        <label for="port">Port</label>
+        <input type="number" id="port" min="1024" max="65535" required>
+        <p>The number in the address of this page. Game mods need the same one in their settings.</p>
+      </div>
+
+      <fieldset>
+        <legend>Links</legend>
+        <p>These appear next to each text. <code>{text}</code> in the address is replaced with the text.</p>
+        <div id="link-rows"></div>
+        <button type="button" id="add-link">Add a link</button>
+      </fieldset>
+
       <footer>
-        <button type="button" id="cancel-links">Cancel</button>
+        <p id="settings-error" role="alert"></p>
+        <button type="button" id="cancel-settings">Cancel</button>
         <button type="submit" class="main">Save</button>
       </footer>
     </form>
