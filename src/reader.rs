@@ -7,48 +7,44 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, ensure};
+use image::RgbaImage;
 use typewriter::ocr::{self, Language, ScreenAi};
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
-use crate::{overlay::Selection, post::Target};
+use crate::post::Target;
 
 /// Posted to the window with a [`Report`] for every result.
 pub const WM_REPORT: u32 = WM_APP + 1;
 
-pub struct Grab {
-    /// Empty if there was no text in the picture.
-    pub text: String,
-    pub game: Option<String>,
-}
-
-pub type Report = Result<Grab>;
+/// The text, which is empty if there was none in the picture.
+pub type Report = Result<String>;
 
 pub struct Reader {
-    selections: Sender<(Selection, Language)>,
+    pictures: Sender<(RgbaImage, Language)>,
 }
 
 impl Reader {
     pub fn start(screen_ai: PathBuf, window: Target) -> Self {
-        let (selections, queue) = mpsc::channel::<(Selection, Language)>();
+        let (pictures, queue) = mpsc::channel::<(RgbaImage, Language)>();
         thread::spawn(move || {
             let mut engine = load(&screen_ai);
             if let Err(error) = &engine {
                 window.post::<Report>(WM_REPORT, Err(anyhow!("{error:#}")));
             }
-            for (Selection { picture, game }, language) in queue {
+            for (picture, language) in queue {
                 let result = match &mut engine {
                     Ok(engine) => ocr::read(engine, &picture, language),
                     Err(error) => Err(anyhow!("{error:#}")),
                 };
-                window.post::<Report>(WM_REPORT, result.map(|text| Grab { text, game }));
+                window.post::<Report>(WM_REPORT, result);
             }
         });
-        Self { selections }
+        Self { pictures }
     }
 
-    pub fn read(&self, selection: Selection, language: Language) {
+    pub fn read(&self, picture: RgbaImage, language: Language) {
         // This only fails if the thread has crashed.
-        let _ = self.selections.send((selection, language));
+        let _ = self.pictures.send((picture, language));
     }
 }
 

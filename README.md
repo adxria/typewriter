@@ -36,8 +36,12 @@ kept in `data` too.
 
 - **Alt+Q** freezes the screen. Drag a box over the text to read it. Esc or a
   right-click cancels.
-- **Click the icon** to open the page. You can edit, copy and delete text there,
-  or open it in a translator or a chat with an AI.
+- **Click the icon** to open the page and choose a category. You can edit, copy
+  and delete text there, or open it in a translator or a chat with an AI.
+- **Choose at the top of the page** which category grabbed text goes to, for
+  example one for each game. Text from a game mod goes to the category of its
+  game by itself. A category with the name of an installed Steam game gets its
+  cover.
 - **Right-click the icon** to choose whether text goes to the page, the clipboard
   or both, and to open the settings, such as the shortcut and the language. They
   are on the page too.

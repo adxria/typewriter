@@ -26,6 +26,7 @@ use crate::{
     config::{self, Config},
     history::{History, NewLine, Source},
     shortcut::Shortcut,
+    steam,
 };
 
 const MAX_BODY: u64 = 256 * 1024;
@@ -42,6 +43,7 @@ const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 const PNG: &str = "image/png";
+const JPEG: &str = "image/jpeg";
 const JSON: &str = "application/json";
 const TEXT: &str = "text/plain; charset=utf-8";
 
@@ -74,6 +76,12 @@ pub enum Event {
 #[derive(Deserialize)]
 struct NewText {
     text: String,
+}
+
+#[derive(Deserialize)]
+struct Move {
+    ids: Vec<u64>,
+    game: String,
 }
 
 struct Reply {
@@ -205,6 +213,16 @@ impl Page {
             (Method::Get, "/page.css") => Ok(Reply::new(CSS, include_bytes!("../page/page.css"))),
             (Method::Get, "/page.js") => Ok(Reply::new(SCRIPT, include_bytes!("../page/page.js"))),
             (Method::Get, "/icon.png") => Ok(Reply::new(PNG, include_bytes!("../assets/icon.png"))),
+            (Method::Get, "/api/cover") => {
+                let game = request
+                    .url()
+                    .split_once("?game=")
+                    .map_or("", |(_, game)| game);
+                Ok(match steam::cover(&decode(game)) {
+                    Some(cover) => Reply::new(JPEG, &cover),
+                    None => Reply::done(),
+                })
+            }
             (Method::Get, "/api/settings") => Reply::json(200, &Config::load(&self.config)?),
             (Method::Post, "/api/shortcut") => match self.record_shortcut() {
                 Some(shortcut) => Reply::json(200, &shortcut),
@@ -234,6 +252,11 @@ impl Page {
             (Method::Post, "/api/restore") => {
                 let ids: Vec<u64> = read_json(request)?;
                 self.history.restore(&ids)?;
+                Ok(Reply::done())
+            }
+            (Method::Post, "/api/move") => {
+                let Move { ids, game } = read_json(request)?;
+                self.history.move_to(&ids, &game)?;
                 Ok(Reply::done())
             }
             (Method::Put, _) if let Some(id) = line.and_then(|id| id.parse().ok()) => {
@@ -347,6 +370,24 @@ fn is_trusted(request: &Request, port: u16, path: &str) -> bool {
     let same_site = path == "/"
         || header("Sec-Fetch-Site").is_none_or(|site| matches!(site, "same-origin" | "none"));
     same_origin && same_site
+}
+
+/// Reverses `encodeURIComponent` in JavaScript.
+fn decode(text: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut rest = text.as_bytes();
+    while let [byte, after @ ..] = rest {
+        let code = after.get(..2).and_then(|code| str::from_utf8(code).ok());
+        let encoded = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+        if let (b'%', Some(encoded)) = (byte, encoded) {
+            bytes.push(encoded);
+            rest = &after[2..];
+        } else {
+            bytes.push(*byte);
+            rest = after;
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn read_json<T: DeserializeOwned>(request: &mut Request) -> Result<T, Reply> {
@@ -493,10 +534,20 @@ mod tests {
         assert_eq!(app.send("PUT /api/lines/1", "", r#"{"text":"鍵"}"#).0, 204);
         assert!(app.saved().contains(r#""text":"鍵""#));
         assert_eq!(app.send("PUT /api/lines/2", "", r#"{"text":"鍵"}"#).0, 404);
+        let to = r#"{"ids":[1],"game":"バイオ"}"#;
+        assert_eq!(app.send("POST /api/move", "", to).0, 204);
+        assert!(app.saved().contains(r#""game":"バイオ""#));
         assert_eq!(app.send("POST /api/delete", "", "[1]").0, 204);
         assert_eq!(app.saved(), "");
         assert_eq!(app.send("POST /api/restore", "", "[1]").0, 204);
         assert!(app.saved().contains(r#""label":"cutscene""#));
+    }
+
+    #[test]
+    fn decodes_names() {
+        assert_eq!(decode("50%25%20A%2BB%20%E9%8D%B5"), "50% A+B 鍵");
+        assert_eq!(decode("%"), "%");
+        assert_eq!(decode("%zz%4"), "%zz%4");
     }
 
     #[test]

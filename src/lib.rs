@@ -3,5 +3,6 @@ pub mod history;
 pub mod ocr;
 pub mod server;
 pub mod shortcut;
+mod steam;
 #[cfg(test)]
 mod test_folder;

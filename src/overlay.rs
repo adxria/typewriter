@@ -20,13 +20,12 @@ use windows::{
             },
             WindowsAndMessaging::{
                 ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                FindWindowW, GA_ROOT, GWLP_USERDATA, GetAncestor, GetForegroundWindow, GetMessageW,
-                GetWindowLongPtrW, GetWindowTextW, IDC_CROSS, LoadCursorW, MSG, PostMessageW,
-                PostQuitMessage, RegisterClassW, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW,
-                ShowWindow, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
-                WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-                WindowFromPoint,
+                FindWindowW, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+                IDC_CROSS, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+                SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+                WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -74,15 +73,9 @@ pub fn register() {
     }
 }
 
-pub struct Selection {
-    pub picture: RgbaImage,
-    /// The title of the window under the box, if it has one.
-    pub game: Option<String>,
-}
-
 /// Freezes the screen and waits until the user has dragged a box or cancelled.
 /// The window that was in front gets the focus back.
-pub fn select() -> Result<Option<Selection>> {
+pub fn select() -> Result<Option<RgbaImage>> {
     let desktop = Desktop::current();
     let bright = Canvas::capture(desktop)?;
     let state = Box::new(State {
@@ -137,26 +130,7 @@ pub fn select() -> Result<Option<Selection>> {
         }
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         let _ = DestroyWindow(window);
-        Ok((outcome == Some(Outcome::Selected)).then(|| {
-            let area = state.selection.get();
-            Selection {
-                picture: state.bright.crop(area),
-                game: title_at(POINT {
-                    x: desktop.x + (area.left + area.right) / 2,
-                    y: desktop.y + (area.top + area.bottom) / 2,
-                }),
-            }
-        }))
-    }
-}
-
-/// The title of the window at this place on the screen.
-unsafe fn title_at(place: POINT) -> Option<String> {
-    unsafe {
-        let window = GetAncestor(WindowFromPoint(place), GA_ROOT);
-        let mut title = [0; 256];
-        let length = GetWindowTextW(window, &mut title) as usize;
-        (length > 0).then(|| String::from_utf16_lossy(&title[..length]))
+        Ok((outcome == Some(Outcome::Selected)).then(|| state.bright.crop(state.selection.get())))
     }
 }
 

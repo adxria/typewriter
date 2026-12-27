@@ -32,6 +32,10 @@ language = "ja"
 # the clock changes this too. Only text that goes to the page is saved.
 output = "both"
 
+# The category for text that you grab, for example the name of a game. "" leaves
+# it without one. The top of the page changes this too.
+category = ""
+
 # The page is at http://127.0.0.1:7373. Change the number if another program
 # already uses it.
 port = 7373
@@ -59,6 +63,8 @@ pub struct Config {
     pub language: Language,
     #[serde(default)]
     pub output: Output,
+    #[serde(default)]
+    pub category: String,
     #[serde(default = "default_port")]
     pub port: u16,
     #[serde(default = "default_links")]
@@ -300,6 +306,7 @@ mod tests {
             shortcut: None,
             language: Language::Other,
             output: Output::Both,
+            category: "RESIDENT \"EVIL\" 3".to_owned(),
             port: 8000,
             links: Vec::new(),
         };

@@ -23,6 +23,8 @@ pub struct Line {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// The category. Mods send the name of the game, and the user can choose any
+    /// name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
 }
@@ -47,11 +49,20 @@ pub enum Source {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Event<'a> {
-    All { lines: &'a [Line] },
-    Add { line: &'a Line, grabbed: bool },
-    Edit { line: &'a Line },
-    Delete { ids: &'a [u64] },
-    Restore { lines: &'a [Line] },
+    All {
+        lines: &'a [Line],
+    },
+    Add {
+        line: &'a Line,
+        grabbed: bool,
+    },
+    /// These lines are different or were restored.
+    Change {
+        lines: &'a [Line],
+    },
+    Delete {
+        ids: &'a [u64],
+    },
 }
 
 pub struct History {
@@ -125,8 +136,22 @@ impl History {
         line.text = text;
         let line = line.clone();
         self.save(&mut state, lines)?;
-        state.publish(&Event::Edit { line: &line });
+        state.publish(&Event::Change { lines: &[line] });
         Ok(true)
+    }
+
+    /// Without a name, the lines have no category afterwards.
+    pub fn move_to(&self, ids: &[u64], category: &str) -> Result<()> {
+        let mut state = self.lock();
+        let mut lines = state.lines.clone();
+        let mut moved = Vec::new();
+        for line in lines.iter_mut().filter(|line| ids.contains(&line.id)) {
+            line.game = clean_name(category);
+            moved.push(line.clone());
+        }
+        self.save(&mut state, lines)?;
+        state.publish(&Event::Change { lines: &moved });
+        Ok(())
     }
 
     pub fn delete(&self, ids: &[u64]) -> Result<()> {
@@ -147,7 +172,7 @@ impl History {
         lines.sort_by_key(|line| line.id);
         self.save(&mut state, lines)?;
         state.deleted = still_deleted;
-        state.publish(&Event::Restore { lines: &restored });
+        state.publish(&Event::Change { lines: &restored });
         Ok(())
     }
 
@@ -322,6 +347,23 @@ mod tests {
         let line = history.add(line, Source::Mod).unwrap();
         assert_eq!(line.label.as_deref(), Some("cut scene"));
         assert_eq!(line.game, None);
+    }
+
+    #[test]
+    fn moves_lines_to_another_category() {
+        let folder = TestFolder::new();
+        let path = folder.path.join("history.jsonl");
+        let history = History::open(path.clone()).unwrap();
+        for text in ["one", "two", "three"] {
+            history.add(new(text), Source::Grab).unwrap();
+        }
+        history.move_to(&[1, 3, 9], " RESIDENT  EVIL 3 ").unwrap();
+        history.move_to(&[3], "").unwrap();
+
+        let history = History::open(path).unwrap();
+        let state = history.lock();
+        let games: Vec<_> = state.lines.iter().map(|it| it.game.as_deref()).collect();
+        assert_eq!(games, [Some("RESIDENT EVIL 3"), None, None]);
     }
 
     #[test]

@@ -8,18 +8,26 @@ const SESSION_BREAK = 2 * 60 * 60 * 1000;
 
 const NO_SHORTCUT = "none";
 
+/** The category of text without one. */
+const UNCATEGORIZED = "";
+
+
 const $ = (id) => document.getElementById(id);
 const list = $("lines");
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
+const shortDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
-let settings = { shortcut: "", language: "other", links: [] };
+let settings = { shortcut: "", language: "other", category: UNCATEGORIZED, links: [] };
 /** All lines by id, oldest first. */
 let lines = new Map();
 /** What is on the page: elements by line or session id. */
 let elements = new Map();
+/** The cards on the main page by category. */
+const cards = new Map();
 let limit = PAGE_SIZE;
 let hiddenLabels = new Set(JSON.parse(localStorage.getItem("hiddenLabels") ?? "[]"));
+
 let joined = localStorage.getItem("joined") === "true";
 
 // ---- Changes from the app ----
@@ -87,25 +95,26 @@ function receive(event) {
     case "add":
       lines.set(event.line.id, event.line);
       // The user has just asked for this text, so no filter may hide it.
-      if (event.grabbed && hiddenLabels.delete("")) {
-        saveHiddenLabels();
+      if (event.grabbed) {
+        if (hiddenLabels.delete("")) saveHiddenLabels();
+        showCategory(categoryOf(event.line));
       }
       // Do not remove old lines while the user is reading them.
       limit = wasAtEnd ? PAGE_SIZE : limit + 1;
       break;
-    case "edit":
-      lines.set(event.line.id, event.line);
+    case "change":
+      event.lines.forEach((line) => lines.set(line.id, line));
+      lines = new Map([...lines].sort(([a], [b]) => a - b));
       break;
     case "delete":
       event.ids.forEach((id) => lines.delete(id));
       break;
-    case "restore":
-      event.lines.forEach((line) => lines.set(line.id, line));
-      lines = new Map([...lines].sort(([a], [b]) => a - b));
-      break;
   }
   render();
 
+  if (event.type === "add" && !isHome() && !isInShownCategory(event.line)) {
+    $("newest").hidden = false;
+  }
   // Text that a filter hides must not move the page.
   const isAdded = event.type === "add" && elements.has(event.line.id);
   if (isAdded || event.type === "all") {
@@ -122,6 +131,8 @@ function receive(event) {
 
 function render() {
   const sessions = findSessions();
+  renderHeader();
+  renderHome();
   renderLabels();
   const visible = visibleLines();
   const shown = visible.slice(-limit);
@@ -155,10 +166,10 @@ function render() {
   for (const line of shown) {
     if (sessions.get(line.id) !== session) {
       session = sessions.get(line.id);
-      const { id, game, time } = session;
-      place(`session ${id}`, () => createHeading(game, time, id), game);
+      const { id, time } = session;
+      place(`session ${id}`, () => createHeading(time, id));
     }
-    const version = JSON.stringify([line, settings, joined]);
+    const version = JSON.stringify([line, settings.language, settings.links, joined]);
     place(line.id, () => createLine(line), version);
   }
   for (const [key, element] of old) {
@@ -166,12 +177,17 @@ function render() {
   }
 
   $("older").hidden = shown.length === visible.length;
-  $("empty").hidden = shown.length > 0;
-  $("empty").textContent = lines.size
-    ? "All text is hidden. Click a label above to show it."
-    : settings.shortcut === NO_SHORTCUT
-      ? "Nothing here yet. The shortcut is turned off in the settings."
-      : `Nothing here yet. Press ${settings.shortcut} in a game and drag a box over some text.`;
+  $("empty").hidden = isHome() ? lines.size > 0 : shown.length > 0;
+  $("empty").textContent = whyEmpty();
+}
+
+function whyEmpty() {
+  if (linesInCategory().length) return "All text is hidden. Click a label above to show it.";
+  if (!isHome()) return "There is no text in this category.";
+  if (settings.shortcut === NO_SHORTCUT) {
+    return "Nothing here yet. The shortcut is turned off in the settings.";
+  }
+  return `Nothing here yet. Press ${settings.shortcut} in a game and drag a box over some text.`;
 }
 
 /** Finds out which session each line belongs to. */
@@ -179,16 +195,9 @@ function findSessions() {
   const sessions = new Map();
   let session = null;
   let last = 0;
-  for (const line of lines.values()) {
-    // Some titles contain numbers that change all the time, like the speed.
-    const key = line.game?.replace(/\d+/g, "#");
-    const isOtherGame = key && session?.key && key !== session.key;
-    if (!session || isOtherGame || line.time - last > SESSION_BREAK) {
-      session = { id: line.id, time: line.time, game: "", key: "" };
-    }
-    if (key && !session.key) {
-      session.key = key;
-      session.game = line.game;
+  for (const line of linesInCategory()) {
+    if (!session || line.time - last > SESSION_BREAK) {
+      session = { id: line.id, time: line.time };
     }
     last = line.time;
     sessions.set(line.id, session);
@@ -198,14 +207,14 @@ function findSessions() {
 
 /** Every label that is used, with "" for lines without one. */
 function findLabels() {
-  const labels = [...new Set([...lines.values()].map((line) => line.label ?? ""))].sort();
+  const labels = [...new Set(linesInCategory().map((line) => line.label ?? ""))].sort();
   // Without any labels there is nothing to filter.
   return labels.join() === "" ? [] : labels;
 }
 
 function visibleLines() {
   const hidden = new Set(findLabels().filter((label) => hiddenLabels.has(label)));
-  return [...lines.values()].filter((line) => !hidden.has(line.label ?? ""));
+  return linesInCategory().filter((line) => !hidden.has(line.label ?? ""));
 }
 
 /** Shows one button per label. */
@@ -231,16 +240,22 @@ function renderLabels() {
   buttons[focused]?.focus();
 }
 
-function createHeading(game, time, id) {
+function createHeading(time, id) {
   const heading = $("session").content.firstElementChild.cloneNode(true);
-  heading.querySelector(".game").textContent = game;
   heading.querySelector("time").textContent = day.format(time);
-  heading.querySelector("button").onclick = () => {
+  /** Without the lines that a filter hides. */
+  const ids = () => {
     const sessions = findSessions();
-    // Lines that a filter hides stay.
-    const session = visibleLines().filter((line) => sessions.get(line.id).id === id);
-    remove(session.map((line) => line.id));
+    return visibleLines()
+      .map((line) => line.id)
+      .filter((line) => sessions.get(line).id === id);
   };
+  heading.querySelector("[data-action=move]").onclick = async () => {
+    const category = shownCategory();
+    const name = await askCategory("Move to a category", category);
+    if (name !== null && name !== category) move(ids(), name, category);
+  };
+  heading.querySelector("[data-action=delete]").onclick = () => remove(ids());
   return heading;
 }
 
@@ -306,6 +321,167 @@ function separator(before, after) {
   const noSpace = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u30ff\uff00-\uffef…―]/u;
   return noSpace.test(before.slice(-1)) || noSpace.test(after.slice(0, 1)) ? "" : " ";
 }
+
+// ---- Categories ----
+
+function categoryOf(line) {
+  return line.game ?? UNCATEGORIZED;
+}
+
+function nameOf(category) {
+  return category || "Uncategorized";
+}
+
+/** The address says which category is shown, so that going back works. */
+function addressOf(category) {
+  return `#${new URLSearchParams({ category })}`;
+}
+
+/** Returns null on the main page, where the user chooses a category. */
+function shownCategory() {
+  return new URLSearchParams(location.hash.slice(1)).get("category");
+}
+
+function isHome() {
+  return shownCategory() === null;
+}
+
+function isInShownCategory(line) {
+  return categoryOf(line) === shownCategory();
+}
+
+function linesInCategory() {
+  const shown = shownCategory();
+  return [...lines.values()].filter((line) => categoryOf(line) === shown);
+}
+
+function showCategory(category) {
+  if (category !== shownCategory()) location.hash = addressOf(category);
+}
+
+/** Every category with its number of texts and the time of the newest one. */
+function findCategories() {
+  // These may not have any text yet.
+  const always = [UNCATEGORIZED, settings.category];
+  const categories = new Map(always.map((category) => [category, { count: 0, last: 0 }]));
+  for (const line of lines.values()) {
+    const { count } = categories.get(categoryOf(line)) ?? { count: 0 };
+    categories.set(categoryOf(line), { count: count + 1, last: line.time });
+  }
+  return categories;
+}
+
+/** Shows one card per category on the main page. */
+function renderHome() {
+  $("home").hidden = !isHome() || lines.size === 0;
+  if ($("home").hidden) return;
+  // The one that was used last comes first, but always after the uncategorized text.
+  const position = ([category, { last }]) => (category === UNCATEGORIZED ? Infinity : last);
+  const categories = [...findCategories()].sort((a, b) => position(b) - position(a));
+  const version = JSON.stringify(categories);
+  if ($("home").version === version) return;
+  $("home").version = version;
+  const shown = categories.map(([category, { count, last }]) => {
+    // Cards are kept, so that their pictures do not flicker.
+    if (!cards.has(category)) cards.set(category, createCard(category));
+    const card = cards.get(category);
+    const texts = count === 1 ? "1 text" : `${count} texts`;
+    card.querySelector("span").textContent = last ? `${texts} · ${shortDay.format(last)}` : texts;
+    return card;
+  });
+  $("home").replaceChildren(...shown);
+}
+
+function createCard(category) {
+  const card = $("card").content.firstElementChild.cloneNode(true);
+  const cover = card.querySelector(".cover");
+  const name = nameOf(category);
+  card.href = addressOf(category);
+  card.title = name;
+  card.querySelector("strong").textContent = name;
+  cover.append(name);
+  if (category === UNCATEGORIZED) {
+    cover.classList.add("plain");
+    return card;
+  }
+  const sum = [...category].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) % 360, 0);
+  // Similar names get very different colors.
+  cover.style.setProperty("--hue", (sum * 137) % 360);
+  // Without a cover, the picture stays hidden.
+  const picture = cover.querySelector("img");
+  picture.onload = () => (picture.hidden = false);
+  picture.src = `/api/cover?game=${encodeURIComponent(category)}`;
+  return card;
+}
+
+function renderHeader() {
+  const title = isHome() ? "typewriter" : nameOf(shownCategory());
+  $("title").textContent = title;
+  document.title = title;
+  $("back").hidden = isHome();
+  $("join").parentElement.hidden = isHome();
+
+  const target = settings.category;
+  const names = [...findCategories().keys()].filter((name) => name !== UNCATEGORIZED).sort();
+  const isClipboardOnly = settings.output === "clipboard";
+  const version = JSON.stringify([names, target, isClipboardOnly]);
+  if ($("target").version === version) return;
+  $("target").version = version;
+
+  $("target").disabled = isClipboardOnly;
+  if (isClipboardOnly) {
+    $("target").replaceChildren(new Option("Clipboard only"));
+  } else {
+    // Any name is possible, so the values are JSON to tell them from "new".
+    const option = (category) => new Option(nameOf(category), JSON.stringify(category));
+    const create = new Option("New category…", "new");
+    $("target").replaceChildren(...[UNCATEGORIZED, ...names].map(option), create);
+    $("target").value = JSON.stringify(target);
+  }
+  $("categories").replaceChildren(...names.map((name) => new Option(name)));
+}
+
+/** Returns the name that the user enters, or null if they cancel. */
+function askCategory(title, name) {
+  $("category-title").textContent = title;
+  $("category-name").value = name;
+  $("category").returnValue = "";
+  $("category").showModal();
+  $("category-name").select();
+  return new Promise((resolve) => {
+    $("category").onclose = () => {
+      const isSaved = $("category").returnValue === "save";
+      resolve(isSaved ? $("category-name").value.trim().replace(/\s+/g, " ") : null);
+    };
+  });
+}
+
+async function move(ids, category, before) {
+  const error = await send("POST", "/api/move", { ids, game: category });
+  if (error) {
+    showMessage(`Could not move: ${error}`);
+  } else {
+    showMessage(`Moved to ${nameOf(category)}`, () => move(ids, before, category));
+  }
+}
+
+addEventListener("hashchange", () => {
+  limit = PAGE_SIZE;
+  $("newest").hidden = true;
+  render();
+  showNewest();
+});
+$("target").onchange = async () => {
+  const { value } = $("target");
+  // Until it is saved, the old one is still used.
+  $("target").value = JSON.stringify(settings.category);
+  const category = value === "new" ? await askCategory("New category", "") : JSON.parse(value);
+  // The other settings may have been changed in the menu of the app.
+  if (category === null || !(await loadSettings())) return;
+  const error = await changeSettings({ category });
+  if (error) showMessage(`Could not choose the category: ${error}`);
+};
+$("cancel-category").onclick = () => $("category").close();
 
 // ---- Scrolling ----
 
@@ -478,8 +654,18 @@ async function openSettings() {
   $("settings").showModal();
 }
 
+/** Returns what went wrong, or null. */
+async function changeSettings(changed) {
+  const error = await send("PUT", "/api/settings", { ...settings, ...changed });
+  if (!error) {
+    settings = { ...settings, ...changed };
+    render();
+  }
+  return error;
+}
+
 async function saveSettings() {
-  const changed = {
+  const error = await changeSettings({
     shortcut,
     output: $("output").value,
     language: $("language").value,
@@ -488,21 +674,17 @@ async function saveSettings() {
       name: row.querySelector("[name=name]").value.trim(),
       url: row.querySelector("[name=url]").value.trim(),
     })),
-  };
-  const error = await send("PUT", "/api/settings", changed);
+  });
   if (error) {
     $("settings-error").textContent = `Could not save: ${error}`;
     return;
   }
   $("settings").close();
-  if (changed.port !== Number(location.port)) {
+  if (settings.port !== Number(location.port)) {
     // The page has moved to a new address.
     disconnect();
-    location.port = changed.port;
-    return;
+    location.port = settings.port;
   }
-  settings = { ...settings, ...changed };
-  render();
 }
 
 $("open-settings").onclick = openSettings;
@@ -537,9 +719,16 @@ $("older").onclick = () => {
   render();
   scrollTo(0, scrollY + document.documentElement.scrollHeight - scrollHeight);
 };
-$("newest").onclick = showNewest;
+$("newest").onclick = () => {
+  const newest = [...lines.values()].at(-1);
+  if (newest) showCategory(categoryOf(newest));
+  showNewest();
+};
 addEventListener("scroll", () => {
-  if (isAtEnd()) $("newest").hidden = true;
+  if ($("newest").hidden || !isAtEnd()) return;
+  // The new text may be in another category.
+  const newest = [...lines.values()].at(-1);
+  $("newest").hidden = !newest || isInShownCategory(newest);
 });
 history.scrollRestoration = "manual";
 
@@ -549,6 +738,8 @@ otherTabs.onmessage = () => {
 };
 addEventListener("visibilitychange", connectIfUsed);
 addEventListener("focus", connectIfUsed);
+// The menu of the app can change where text goes.
+addEventListener("focus", () => loadSettings().then(render));
 
 await loadSettings();
 connectIfUsed();

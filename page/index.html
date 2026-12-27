@@ -11,8 +11,12 @@
 </head>
 <body>
   <header>
-    <strong>typewriter</strong>
+    <a id="back" href="#">← Categories</a>
+    <strong id="title">typewriter</strong>
     <div id="labels" role="group" aria-label="Show text with these labels"></div>
+    <label title="The category for text that you grab with the shortcut">
+      Grab to <select id="target"></select>
+    </label>
     <label title="Show text without the line breaks of the game">
       <input type="checkbox" id="join"> Join lines
     </label>
@@ -24,6 +28,7 @@
   <main>
     <button id="older" hidden>Show older text</button>
     <p id="empty" hidden></p>
+    <nav id="home" aria-label="Categories"></nav>
     <div id="lines"></div>
   </main>
 
@@ -88,6 +93,18 @@
     </form>
   </dialog>
 
+  <dialog id="category" aria-labelledby="category-title">
+    <form method="dialog">
+      <h2 id="category-title"></h2>
+      <input id="category-name" list="categories" placeholder="Uncategorized" aria-labelledby="category-title" autocomplete="off">
+      <datalist id="categories"></datalist>
+      <footer>
+        <button type="button" id="cancel-category">Cancel</button>
+        <button type="submit" class="main" value="save">OK</button>
+      </footer>
+    </form>
+  </dialog>
+
   <template id="line">
     <article>
       <div class="text"></div>
@@ -104,10 +121,18 @@
 
   <template id="session">
     <h2>
-      <span class="game"></span>
       <time></time>
-      <button data-action="delete-session">Delete all</button>
+      <button data-action="move">Move</button>
+      <button data-action="delete">Delete all</button>
     </h2>
+  </template>
+
+  <template id="card">
+    <a>
+      <div class="cover" aria-hidden="true"><img alt="" hidden></div>
+      <strong></strong>
+      <span></span>
+    </a>
   </template>
 
   <template id="link-row">

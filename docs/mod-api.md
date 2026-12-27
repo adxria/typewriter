@@ -11,11 +11,11 @@ Content-Type: application/json
 {"text": "鍵を拾った。", "label": "inventory", "game": "RESIDENT EVIL 3"}
 ```
 
-| Field   | Needed | Meaning                                                        |
-| ------- | ------ | -------------------------------------------------------------- |
-| `text`  | yes    | The text. Use `\n` for line breaks.                            |
-| `label` | no     | The kind of text, such as `cutscene`. The page can hide labels. |
-| `game`  | no     | The title of the game window, to group the text by game.       |
+| Field   | Needed | Meaning                                                               |
+| ------- | ------ | --------------------------------------------------------------------- |
+| `text`  | yes    | The text. Use `\n` for line breaks.                                   |
+| `label` | no     | The kind of text, such as `cutscene`. The page can hide labels.       |
+| `game`  | no     | The name of the game, which is its category on the page.              |
 
 The body must be JSON in UTF-8, up to 256 KB. The number 7373 can be changed in
 the settings of typewriter, so let the user change it in your mod too.
@@ -32,6 +32,7 @@ If the connection is refused, typewriter is not running.
 
 ## Tips
 
+- Always send the same `game`, because a different name is a different category.
 - Send each text once, when it appears, and not on every frame.
 - Send from a background thread, so that the game never waits.
 - Remove color codes and similar marks from the text first.

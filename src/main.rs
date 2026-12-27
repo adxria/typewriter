@@ -9,7 +9,7 @@ mod reader;
 mod tray;
 
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     process::Command as Process,
     sync::Arc,
 };
@@ -18,7 +18,6 @@ use anyhow::{Context, Error, Result, ensure};
 use typewriter::{
     config::{self, Config, Output, Paths},
     history::{History, NewLine, Source},
-    ocr::Language,
     server::{Event, Page},
     shortcut::Shortcut,
 };
@@ -55,8 +54,7 @@ struct App {
     hotkey: Hotkey,
     reader: Reader,
     history: Arc<History>,
-    language: Cell<Language>,
-    output: Cell<Output>,
+    config: RefCell<Config>,
     /// The page, or why there is none.
     page: Result<Arc<Page>>,
     /// The second click of a double-click is not over yet.
@@ -108,11 +106,10 @@ fn run() -> Result<()> {
         let app = App {
             window,
             tray: Tray::new(window, tip(config.shortcut.as_ref()))?,
-            hotkey: Hotkey::start(target, config.shortcut)?,
+            hotkey: Hotkey::start(target, config.shortcut.clone())?,
             reader: Reader::start(paths.screen_ai.clone(), target),
             history,
-            language: Cell::new(config.language),
-            output: Cell::new(config.output),
+            config: RefCell::new(config),
             page,
             is_double_click: Cell::new(false),
             paths,
@@ -219,33 +216,39 @@ impl App {
             return;
         }
         match overlay::select() {
-            Ok(Some(selection)) => self.reader.read(selection, self.language.get()),
+            Ok(Some(picture)) => {
+                let language = self.config.borrow().language;
+                self.reader.read(picture, language);
+            }
             Ok(None) => {}
             Err(error) => self.complain("Could not freeze the screen", &error),
         }
     }
 
     fn deliver(&self, report: Report) {
-        let grab = match report {
-            Ok(grab) => grab,
+        let text = match report {
+            Ok(text) => text,
             Err(error) => return self.complain("Could not read the text", &error),
         };
-        if grab.text.is_empty() {
+        if text.is_empty() {
             self.tray
                 .notify("No text found", "Try a slightly larger box.");
             return;
         }
-        let output = self.output.get();
+        let (output, category) = {
+            let config = self.config.borrow();
+            (config.output, config.category.clone())
+        };
         if output.to_clipboard()
-            && let Err(error) = clipboard::set_text(self.window, &grab.text)
+            && let Err(error) = clipboard::set_text(self.window, &text)
         {
             self.complain("Could not copy the text", &error);
         }
         if output.to_page() {
             let line = NewLine {
-                text: grab.text,
+                text,
                 label: None,
-                game: grab.game,
+                game: Some(category),
             };
             if let Err(error) = self.history.add(line, Source::Grab) {
                 self.complain("Could not send the text to the page", &error);
@@ -259,10 +262,9 @@ impl App {
 
     /// The page has saved these settings already.
     fn apply(&self, config: Config) {
-        self.language.set(config.language);
-        self.output.set(config.output);
         self.tray.set_tip(tip(config.shortcut.as_ref()));
-        self.hotkey.send(Task::Change(config.shortcut));
+        self.hotkey.send(Task::Change(config.shortcut.clone()));
+        self.config.replace(config);
     }
 
     fn open_page(&self) {
@@ -304,14 +306,15 @@ impl App {
     }
 
     fn change_output(&self, output: Output) {
-        self.output.set(output);
+        self.config.borrow_mut().output = output;
         if let Err(error) = config::update(&self.paths.config, |config| config.output = output) {
             self.complain("Could not save this setting", &error);
         }
     }
 
     fn open_menu(&self) {
-        match self.tray.show_menu(self.output.get()) {
+        let output = self.config.borrow().output;
+        match self.tray.show_menu(output) {
             Ok(Some(Command::OpenPage)) => self.open_page(),
             Ok(Some(Command::Output(output))) => self.change_output(output),
             Ok(Some(Command::Settings)) => self.open_settings(),
