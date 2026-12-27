@@ -113,13 +113,15 @@ class App {
   /** Old tabs in each category that the user does not want to hear about. */
   #ignored = $state.raw<Record<string, string[]>>(load("ignoredTabs", {}));
   moving = $state.raw<Moving | null>(null);
+  isSearching = $state(false);
   /** A problem with the connection. */
   notice = $state("");
   /** A mistake in the settings file. */
   mistake = $state("");
   message = $state.raw<Message | null>(null);
-  /** The line that the user wants to see in its category. */
-  target: number | null = null;
+  /** The line that the user wants to see in its category, and the tab that they
+   * were in before. */
+  target: { line: number; before: string | null } | null = null;
 
   /** The address to return to from the settings. */
   #before = "#home";
@@ -150,7 +152,7 @@ class App {
   );
 
   start() {
-    addEventListener("hashchange", () => (this.#address = location.hash));
+    addEventListener("hashchange", () => this.#arrive());
     this.#otherTabs.onmessage = () => {
       this.#disconnect();
       this.notice = "This page is open in another tab. Click here to use this one.";
@@ -226,8 +228,9 @@ class App {
   #announce(line: Line) {
     const category = categoryOf(line);
     const isHere = category === this.category;
-    if (isHere && this.#isShown(line)) return;
-    this.say(`New text in ${isHere ? "OCR" : nameOf(category)}`, {
+    const isShown = this.#isShown(line);
+    if (isHere && isShown && !this.isSearching) return;
+    this.say(`New text in ${isHere && !isShown ? "OCR" : nameOf(category)}`, {
       label: "Open",
       run: () => {
         if (!this.#isShown(line)) this.showTab(category, tabOf(line));
@@ -242,7 +245,7 @@ class App {
   tabs(category: string): Tab[] {
     const { listed = [], old = [] } = this.mods[category] ?? {};
     const names = new Map(old.map(({ id, name }) => [id, name]));
-    const used = new Set((this.categories.get(category) ?? []).map(tabOf));
+    const used = new Set(this.linesIn(category, ALL).map(tabOf));
     used.delete(OCR);
     for (const { id } of listed) used.delete(id);
     const tabs = listed.map((tab) => ({ ...tab, isOld: false }));
@@ -250,6 +253,11 @@ class App {
     for (const id of [...used].sort()) tabs.push({ id, name: names.get(id) ?? id, isOld: listed.length > 0 });
     if (!tabs.length) return [];
     return [{ id: ALL, name: "All", isOld: false }, ...tabs, { id: OCR, name: "OCR", isOld: false }];
+  }
+
+  /** Tabs that the mod no longer lists, but that still have text. */
+  oldTabs(category: string) {
+    return this.tabs(category).flatMap(({ id, name, isOld }) => (isOld && id !== ALL ? { id, name } : []));
   }
 
   /** The tabs that text from this tab can be moved to. */
@@ -289,22 +297,21 @@ class App {
 
   /** Text counts as read after it was on the screen, in its own tab or in the
    * one with everything. */
-  unread(category: string): Line[] {
+  unread(category: string, tab: string | null = ALL): Line[] {
     const seen = places.seen(category, ALL);
-    return (this.categories.get(category) ?? []).filter(
+    return this.linesIn(category, tab).filter(
       (line) => line.id > seen && line.id > places.seen(category, tabOf(line)),
     );
   }
 
-  /** Old tabs with text that the user should know about. */
-  stuck(category: string): Tab[] {
+  /** Old tabs that the user should know about. */
+  stuck(category: string) {
     const ignored = this.#ignored[category] ?? [];
-    return this.tabs(category).filter(({ id, isOld }) => isOld && !ignored.includes(id!));
+    return this.oldTabs(category).filter(({ id }) => !ignored.includes(id));
   }
 
   ignoreStuck(category: string) {
-    const ids = this.tabs(category).filter(({ isOld }) => isOld);
-    this.#ignored = { ...this.#ignored, [category]: ids.map(({ id }) => id!) };
+    this.#ignored = { ...this.#ignored, [category]: this.oldTabs(category).map(({ id }) => id) };
     save("ignoredTabs", this.#ignored);
   }
 
@@ -347,9 +354,16 @@ class App {
   }
 
   async move(ids: number[], category: string, before: string) {
+    const moved = new Set(ids);
+    const tabs = new Set(this.linesIn(before, ALL).filter(({ id }) => moved.has(id)).map(tabOf));
+    const read = [...tabs].filter((tab) => !this.unread(category, tab).length);
     const error = await this.send("POST", "/api/move", { ids, game: category });
     if (error) return this.say(`Could not move: ${error}`);
-    places.inherit(category, before);
+    // A new category opens where the user was in the old one.
+    if (!places.place(category, ALL)) {
+      places.set(category, ALL, { place: places.place(before, ALL), seen: places.seen(category, ALL) });
+    }
+    for (const tab of read) places.inherit(category, tab, before, tab);
     this.say(`Moved to ${nameOf(category)}`, {
       label: "Undo",
       run: () => this.move(ids, before, category),
@@ -357,9 +371,10 @@ class App {
   }
 
   async moveToTab(ids: number[], category: string, tab: string, before: string) {
+    const isRead = !this.unread(category, tab).length;
     const error = await this.send("POST", "/api/move", { ids, tab });
     if (error) return this.say(`Could not move: ${error}`);
-    places.inheritTab(category, tab, before);
+    if (isRead) places.inherit(category, tab, category, before);
     const name = this.tabs(category).find(({ id }) => id === tab)?.name ?? tab;
     this.say(`Moved to ${name}`, {
       label: "Undo",
@@ -369,16 +384,23 @@ class App {
 
   /** Shows a line in its category. */
   open(line: Line) {
-    if (!this.#isShown(line)) this.showTab(categoryOf(line), ALL);
-    this.target = line.id;
-    this.#go(addressOf(categoryOf(line)));
+    const category = categoryOf(line);
+    this.target = { line: line.id, before: this.#tabIn(category) };
+    if (!this.#isShown(line)) this.showTab(category, ALL);
+    this.#go(addressOf(category));
   }
 
   /** The browser only reports a new address later, when the category before may
    * have used the target already. */
   #go(address: string) {
     location.hash = address;
+    this.#arrive();
+  }
+
+  #arrive() {
     this.#address = location.hash;
+    // Choosing something else ends the search.
+    this.isSearching = false;
   }
 
   openSettings() {

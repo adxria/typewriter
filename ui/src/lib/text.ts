@@ -23,6 +23,8 @@ export function searchable(text: string): string {
     .replace(/[ァ-ヶ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60));
 }
 
+export const countTexts = (count: number) => (count === 1 ? "1 text" : `${count} texts`);
+
 /** Names of categories fit on one line. */
 export const cleanName = (name: string) => name.trim().replace(/\s+/g, " ");
 

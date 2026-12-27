@@ -280,22 +280,6 @@
 </main>
 
 <style>
-  .page {
-    max-width: 54rem;
-    margin: 0 auto;
-    padding: 2rem 1.5rem 6rem;
-  }
-
-  section + section {
-    margin-top: 4.5rem;
-  }
-
-  h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.5rem;
-    font-weight: 600;
-  }
-
   h3 {
     margin: 0;
     font-size: 1.0625rem;

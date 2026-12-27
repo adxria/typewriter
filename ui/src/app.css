@@ -179,6 +179,23 @@ main {
   overflow: hidden auto;
 }
 
+/* A page with sections, such as the settings. */
+.page {
+  max-width: 54rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 6rem;
+}
+
+.page section + section {
+  margin-top: 4.5rem;
+}
+
+.page h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
 [popover] {
   margin: 0;
   border: 1px solid var(--edge);

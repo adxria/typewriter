@@ -327,16 +327,21 @@ fn append(path: &Path, line: &Line) -> Result<()> {
     Ok(file.write_all(&json)?)
 }
 
-/// Replaces the file in one step, so that a crash cannot leave half of it.
 fn rewrite(path: &Path, lines: &[Line]) -> Result<()> {
     let mut json = Vec::new();
     for line in lines {
         serde_json::to_writer(&mut json, line)?;
         json.push(b'\n');
     }
-    let new = path.with_extension("jsonl.new");
+    replace(path, &json)
+}
+
+/// Replaces the file in one step, so that a crash cannot leave half of it.
+pub fn replace(path: &Path, content: &[u8]) -> Result<()> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
     let mut file = File::create(&new)?;
-    file.write_all(&json)?;
+    file.write_all(content)?;
     file.sync_all()?;
     drop(file);
     Ok(fs::rename(&new, path)?)

@@ -1,23 +1,19 @@
 <script lang="ts">
-  import { app, tabOf } from "../lib/app.svelte";
+  import { ALL, app } from "../lib/app.svelte";
+  import { countTexts } from "../lib/text";
 
   let { game }: { game: string } = $props();
 
-  const lines = $derived(app.categories.get(game) ?? []);
-  const tabs = $derived(app.tabs(game));
   const listed = $derived(app.mods[game]?.listed ?? []);
-  const old = $derived(tabs.filter(({ isOld }) => isOld));
+  const old = $derived(app.oldTabs(game));
 
-  const linesIn = (id: string) => lines.filter((line) => tabOf(line) === id);
-  const count = (id: string) => {
-    const { length } = linesIn(id);
-    return length === 1 ? "1 text" : `${length} texts`;
-  };
+  const count = (id: string) => countTexts(app.linesIn(game, id).length);
 
   function move(event: SubmitEvent, id: string) {
     event.preventDefault();
     const target = String(new FormData(event.currentTarget as HTMLFormElement).get("target"));
-    app.moveToTab(linesIn(id).map((line) => line.id), game, target, id);
+    const ids = app.linesIn(game, id).map((line) => line.id);
+    app.moveToTab(ids, game, target, id);
   }
 </script>
 
@@ -40,8 +36,7 @@
         <h2>No longer used by the mod</h2>
         <p>These tabs disappear when they are empty. You can move their texts to another tab.</p>
         <ul>
-          {#each old as { id: oldId, name } (oldId)}
-            {const id = $derived(oldId ?? "")}
+          {#each old as { id, name } (id)}
             {const targets = $derived(app.targets(game, id))}
             <li>
               <strong>{name}</strong><code>{id}</code><span>{count(id)}</span>
@@ -61,7 +56,7 @@
       </section>
     {/if}
 
-    {#if !lines.length}
+    {#if !app.linesIn(game, ALL).length}
       <section>
         <h2>Remove</h2>
         <p>There is no text from this game. You can remove it here. It comes back when you play with the mod again.</p>
@@ -72,22 +67,6 @@
 </main>
 
 <style>
-  .page {
-    max-width: 54rem;
-    margin: 0 auto;
-    padding: 2rem 1.5rem 6rem;
-  }
-
-  section + section {
-    margin-top: 4.5rem;
-  }
-
-  h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.5rem;
-    font-weight: 600;
-  }
-
   p {
     margin: 0;
     color: var(--soft);

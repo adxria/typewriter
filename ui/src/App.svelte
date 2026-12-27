@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { addressOf, app, modAddressOf, nameOf, type Line } from "./lib/app.svelte";
+  import { addressOf, app, modAddressOf, nameOf } from "./lib/app.svelte";
   import { fontFamily, options, saveOptions } from "./lib/options.svelte";
   import Home from "./components/Home.svelte";
   import Icon from "./components/Icon.svelte";
@@ -16,7 +16,6 @@
   /** The padding of the header and the space around the tabs, in pixels. */
   const SPACE = 120;
 
-  let isSearching = $state(false);
   let isEverywhere = $state(false);
   let query = $state("");
   let isTextOpen = $state(false);
@@ -27,9 +26,11 @@
     if (app.mod !== null) return `Mod for ${app.mod}`;
     return category === null ? "" : nameOf(category);
   });
+  /** The other pages have no tools and no keys. */
+  const isForReading = $derived(!app.isInSettings && app.mod === null);
   const tabs = $derived(category === null ? [] : app.tabs(category));
 
-  const hasTabs = $derived(tabs.length > 0 && !isSearching);
+  const hasTabs = $derived(tabs.length > 0 && !app.isSearching);
   let header: HTMLElement;
   let width = $state(0);
   /** The tabs have their own row if there is no space beside the title. */
@@ -49,44 +50,31 @@
     isStacked = start + tabsWidth + size(header.querySelector(".tools")!) + SPACE > width;
   });
 
-  // Choosing something else ends the search.
-  $effect(() => {
-    category;
-    app.mod;
-    app.isInSettings;
-    closeSearch();
-  });
-
   $effect(saveOptions);
 
   app.start();
 
   function openSearch() {
-    isSearching = true;
+    if (!app.isSearching) query = "";
+    app.isSearching = true;
   }
 
   function closeSearch() {
-    isSearching = false;
-    query = "";
-  }
-
-  function openResult(line: Line) {
-    app.open(line);
-    closeSearch();
+    app.isSearching = false;
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && !event.isComposing && isSearching) {
+    if (event.key === "Escape" && !event.isComposing && app.isSearching) {
       // It may only be meant for the menu of a result.
       if (!document.querySelector(":popover-open")) closeSearch();
       return;
     }
-    if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || app.isInSettings || app.mod !== null) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || !isForReading) return;
     if ((event.target as HTMLElement).closest("input, textarea, select, dialog, [popover]")) return;
     if (event.key === "/") {
       event.preventDefault();
       openSearch();
-    } else if (!isSearching && !event.shiftKey && !event.repeat) {
+    } else if (!app.isSearching && !event.shiftKey && !event.repeat) {
       // The place on the keyboard counts, whatever language it is set to.
       if (event.code === "KeyA") app.turnTab(-1);
       else if (event.code === "KeyD") app.turnTab(1);
@@ -97,31 +85,31 @@
 <svelte:head><title>{title || "typewriter"}</title></svelte:head>
 <svelte:window {onkeydown} />
 
+{#snippet back()}<Icon name="back" /><span>{title}</span>{/snippet}
+
 <header bind:this={header} bind:clientWidth={width} class={{ tabbed: hasTabs, stacked: hasTabs && isStacked }}>
   <div class="start">
     <a class="logo" href="#home" aria-label="typewriter, all categories"><Logo /></a>
-    {#if app.isInSettings}
+    {#if title && !app.isSearching}
       <h1>
-        <button class="back" onclick={() => app.closeSettings()} title="Back"><Icon name="back" /><span>{title}</span></button>
-      </h1>
-    {:else if app.mod !== null}
-      <h1>
-        <a class="back" href={addressOf(app.mod)} title="Back to the texts"><Icon name="back" /><span>{title}</span></a>
-      </h1>
-    {:else if category !== null && !isSearching}
-      <h1>
-        <a class="back" href="#home" title="All categories"><Icon name="back" /><span>{title}</span></a>
+        {#if app.isInSettings}
+          <button class="back" onclick={() => app.closeSettings()} title="Back">{@render back()}</button>
+        {:else if app.mod !== null}
+          <a class="back" href={addressOf(app.mod)} title="Back to the texts">{@render back()}</a>
+        {:else}
+          <a class="back" href="#home" title="All categories">{@render back()}</a>
+        {/if}
       </h1>
     {/if}
   </div>
-  {#if isSearching}
+  {#if app.isSearching}
     <!-- svelte-ignore a11y_autofocus -->
     <input type="search" placeholder="Search your texts" aria-label="Search your texts" autofocus bind:value={query} />
     {#if category !== null}
       <label><input type="checkbox" bind:checked={isEverywhere} /> All categories</label>
     {/if}
     <button class="icon" onclick={closeSearch} title="Close the search"><Icon name="close" /></button>
-  {:else if !app.isInSettings && app.mod === null}
+  {:else if isForReading}
     {#if category !== null && hasTabs}<TabBar {category} {tabs} />{/if}
     <div class="tools">
       <button class="icon" onclick={openSearch} title="Search (/)"><Icon name="search" /></button>
@@ -151,8 +139,8 @@
     style:--text-height={options.leading + (options.isVertical ? 0.4 : 0)}
   >
     {#if app.isLoaded}
-      {#if isSearching}
-        <Results {query} category={isEverywhere ? null : category} onopen={openResult} />
+      {#if app.isSearching}
+        <Results {query} category={isEverywhere ? null : category} onopen={(line) => app.open(line)} />
       {:else if app.isInSettings}
         {#if app.settings.port}<SettingsPage />{/if}
       {:else if app.mod !== null}
@@ -165,7 +153,7 @@
       {/if}
     {/if}
   </div>
-  {#if isTextOpen && !app.isInSettings && app.mod === null}<TextPanel onclose={() => (isTextOpen = false)} />{/if}
+  {#if isTextOpen && isForReading}<TextPanel onclose={() => (isTextOpen = false)} />{/if}
 </div>
 
 {#if app.moving}<MoveDialog {...app.moving} />{/if}

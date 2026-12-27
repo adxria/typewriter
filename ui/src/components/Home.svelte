@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addressOf, app, nameOf, NO_SHORTCUT, UNCATEGORIZED } from "../lib/app.svelte";
+  import { countTexts } from "../lib/text";
 
   const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -47,7 +48,7 @@
           </div>
           <strong>{nameOf(category)}</strong>
           <span class="facts">
-            <span>{count === 1 ? "1 text" : `${count} texts`}</span>
+            <span>{countTexts(count)}</span>
             {#if unread}<span class="new">{unread} new</span>{/if}
           </span>
           {#if last}<span class="facts">{day.format(last)}</span>{/if}

@@ -40,29 +40,20 @@ class Places {
   }
 
   set(category: string, tab: string | null, progress: Progress) {
-    this.#set(keyOf(category, tab), progress);
-  }
-
-  #set(key: string, progress: Progress) {
-    this.#progress = { ...this.#progress, [key]: progress };
+    this.#progress = { ...this.#progress, [keyOf(category, tab)]: progress };
     if (!this.#timer) this.#timer = setTimeout(() => this.#save(), SAVE_DELAY);
   }
 
-  /** Text that was moved to a new category has been read as far as before. */
-  inherit(category: string, before: string) {
-    for (const key of Object.keys(this.#progress)) {
-      const [name, tab = null] = key.split("\n");
-      if (name === before) this.#inherit(keyOf(category, tab), key);
-    }
-  }
-
-  inheritTab(category: string, tab: string, before: string) {
-    this.#inherit(keyOf(category, tab), keyOf(category, before));
-  }
-
-  #inherit(key: string, before: string) {
-    const old = this.#progress[before];
-    if (old && !this.#progress[key]) this.#set(key, old);
+  /** Text that was moved has been read as far as before. This is only for tabs
+   * without unread text, which would count as read too. */
+  inherit(category: string, tab: string, oldCategory: string, oldTab: string) {
+    const seen = Math.max(
+      this.seen(category, tab),
+      this.seen(oldCategory, null),
+      this.seen(oldCategory, oldTab),
+    );
+    const place = this.place(category, tab) ?? this.place(oldCategory, oldTab);
+    this.set(category, tab, { place, seen });
   }
 
   /** Reads what is saved, because another tab may have been used. */

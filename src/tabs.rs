@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::history::clean_name;
+use crate::history::{clean_name, replace};
 
 /// The page has these tabs for every game.
 const OWN_NAMES: [&str; 2] = ["All", "OCR"];
@@ -85,9 +85,7 @@ pub fn load(path: &Path) -> AllTabs {
 }
 
 pub fn save(path: &Path, tabs: &AllTabs) -> Result<()> {
-    let new = path.with_extension("json.new");
-    fs::write(&new, serde_json::to_vec_pretty(tabs)?)?;
-    Ok(fs::rename(&new, path)?)
+    replace(path, &serde_json::to_vec_pretty(tabs)?)
 }
 
 #[cfg(test)]

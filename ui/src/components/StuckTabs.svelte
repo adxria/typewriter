@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, modAddressOf } from "../lib/app.svelte";
+  import { countTexts } from "../lib/text";
   import Icon from "./Icon.svelte";
 
   let { category }: { category: string } = $props();
@@ -7,8 +8,8 @@
   const stuck = $derived(app.stuck(category));
   const text = $derived.by(() => {
     if (stuck.length > 1) return `The mod no longer uses ${stuck.length} tabs that still have texts.`;
-    const { length } = app.linesIn(category, stuck[0].id);
-    return `The mod no longer uses the tab “${stuck[0].name}”. It still has ${length === 1 ? "1 text" : `${length} texts`}.`;
+    const [{ id, name }] = stuck;
+    return `The mod no longer uses the tab “${name}”. It still has ${countTexts(app.linesIn(category, id).length)}.`;
   });
 </script>
 

@@ -47,7 +47,6 @@
 
   const category = $derived(categoryOf(line));
   const tab = $derived(tabOf(line));
-  const tabName = $derived(app.tabs(category).find(({ id }) => id === tab)?.name ?? "");
 
   const items = (): Item[] => [
     { label: "Copy", run: copy },
@@ -61,6 +60,12 @@
       : []),
     { label: "Delete", run: () => app.remove([line.id]) },
   ];
+
+  /** When it was saved, and its tab if there are any. */
+  function info() {
+    const name = app.tabs(category).find(({ id }) => id === tab)?.name;
+    return full.format(line.time) + (name ? `, ${name}` : "");
+  }
 
   function editor(input: HTMLTextAreaElement) {
     const { id, text: before } = untrack(() => line);
@@ -123,7 +128,7 @@
     {:else}
       <button class="icon" title={isCopied ? "Copied" : "Copy"} onclick={copy}><Icon name={isCopied ? "done" : "copy"} /></button>
     {/if}
-    <Menu {items} info={() => [full.format(line.time), tabName].filter(Boolean).join(", ")} />
+    <Menu {items} {info} />
   </div>
 </article>
 

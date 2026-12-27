@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { ALL, app, type Tab } from "../lib/app.svelte";
+  import { ALL, app, tabOf, type Tab } from "../lib/app.svelte";
 
   let { category, tabs }: { category: string; tabs: Tab[] } = $props();
 
-  const unread = $derived(new Set(app.unread(category).map(({ tab }) => tab ?? "")));
+  const unread = $derived(new Set(app.unread(category).map(tabOf)));
 
   /** With many tabs in a narrow window, the current one must not be hidden. */
   const reveal = (button: HTMLElement) => button.scrollIntoView({ block: "nearest", inline: "center" });

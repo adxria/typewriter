@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { on } from "svelte/events";
-  import { ALL, app, findSessions, nameOf, NO_SHORTCUT, tabOf, type Line } from "../lib/app.svelte";
+  import { ALL, app, findSessions, nameOf, NO_SHORTCUT, type Line } from "../lib/app.svelte";
   import { fontFamily, options } from "../lib/options.svelte";
   import { places, type Place } from "../lib/places.svelte";
   import Icon from "./Icon.svelte";
@@ -23,7 +23,7 @@
   let height = $state(0);
 
   const lines = $derived(app.linesIn(category, tab));
-  const sessions = $derived(findSessions(app.categories.get(category) ?? []));
+  const sessions = $derived(findSessions(app.linesIn(category, ALL)));
 
   /** The first and last number on the page. */
   let from = $state(0);
@@ -34,7 +34,7 @@
   /** The page is about to show a different place. */
   let isMoving = false;
   /** Where the user was before jumping somewhere else. */
-  let before = $state.raw<{ place: Place | null } | null>(null);
+  let before = $state.raw<{ place: Place | null; tab: string | null } | null>(null);
   /** Looking up a search result does not change where the user has stopped. */
   let isPeeking = $state(false);
   let target = $state<number | null>(null);
@@ -43,7 +43,7 @@
   let pointed = $state<number | null>(null);
   const isFocusing = $derived(options.isFocused && shown.some(({ id }) => id === pointed));
 
-  const unread = $derived(tab === ALL ? app.unread(category) : app.unread(category).filter((line) => tabOf(line) === tab));
+  const unread = $derived(app.unread(category, tab));
   /** New text starts at this line. */
   let mark = $state<number | null>(null);
   let isAtEnd = $state(true);
@@ -57,9 +57,9 @@
     const first = unread[0]?.id;
     if (first !== lines[0]?.id) mark = first ?? null;
     if (app.target !== null) {
-      before = { place: places.place(category, tab) };
+      before = { place: places.place(category, app.target.before), tab: app.target.before };
       isPeeking = true;
-      target = app.target;
+      target = app.target.line;
       app.target = null;
       goTo({ line: target, offset: innerHeight / 4 });
     } else {
@@ -222,14 +222,14 @@
   }
 
   function showStart() {
-    before ??= { place };
+    before ??= { place, tab };
     isPeeking = false;
     jump(null);
   }
 
   function showEnd() {
     if (!lines.length) return;
-    before ??= { place };
+    before ??= { place, tab };
     isPeeking = false;
     jump({ line: lines[lines.length - 1].id, offset: size() / 2 });
   }
@@ -238,7 +238,9 @@
     const old = before;
     before = null;
     isPeeking = false;
-    if (old) jump(old.place);
+    // The other tab opens at its place by itself.
+    if (old && old.tab !== tab) app.showTab(category, old.tab);
+    else if (old) jump(old.place);
   }
 
   function stayHere() {
