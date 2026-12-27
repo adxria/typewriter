@@ -19,7 +19,6 @@
   }
   let { line, needle = "", onopen, isTarget = false, isDimmed = false }: Props = $props();
 
-  const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
   const full = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
   const rows = $derived(split(line.text, needle));
@@ -93,7 +92,6 @@
 <!-- Line breaks are only visible and not part of the text, so that a dictionary
      also finds words that continue on the next row. -->
 <article data-id={line.id} class={{ target: isTarget, dimmed: isDimmed }}>
-  <time>{clock.format(line.time)}</time>
   <div class="text" lang={app.settings.language === "ja" ? "ja" : undefined}>
     {#if isEditing}
       <textarea
@@ -123,45 +121,29 @@
     justify-content: center;
     /* Much more than between two rows, so that every text stands by itself. */
     padding-block: calc(var(--text-size) * 1.1);
-    transition: opacity 0.15s;
+    /* The page only fades and never moves anything, so this also suits people who
+       turned animations off in Windows. */
+    transition: opacity 0.25s ease-out;
   }
 
   /* With the pointer outside the page, the user may be scrolling with the keys. */
   :global(html:hover) .dimmed {
     opacity: 0.42;
-  }
-
-  time,
-  .buttons {
-    height: calc(var(--text-size) * var(--text-height));
-    user-select: none;
-  }
-
-  /* The time shows where a text starts. The buttons wait for the user to point at
-     it. */
-  article:not(:hover, :has(:focus-visible, :global([aria-expanded="true"]))) {
-    time {
-      opacity: 0.65;
-    }
-
-    .buttons {
-      opacity: 0;
-    }
-  }
-
-  time {
-    display: flex;
-    align-items: center;
-    overflow: hidden;
-    color: var(--muted);
-    font-size: 0.875rem;
-    white-space: nowrap;
+    transition-duration: 0.5s;
   }
 
   .buttons {
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    height: calc(var(--text-size) * var(--text-height));
+    transition: opacity 0.2s;
+    user-select: none;
+  }
+
+  /* Only the text is there until the user points at it. */
+  article:not(:hover, :has(:focus-visible, :global([aria-expanded="true"]))) .buttons {
+    opacity: 0;
   }
 
   .buttons :global(.icon) {
@@ -175,6 +157,7 @@
   }
 
   .text {
+    grid-column: 2;
     color: var(--reading);
     font-family: var(--text-font);
     font-size: var(--text-size);
@@ -218,8 +201,7 @@
     }
   }
 
-  /* In vertical text, every line is a column with the time above and the buttons
-     below. */
+  /* In vertical text, every line is a column with the buttons below. */
   :global(.vertical) article {
     height: 100%;
     padding-block: calc(var(--text-size) * 0.9);
@@ -229,18 +211,10 @@
     letter-spacing: 0.06em;
   }
 
-  :global(.vertical) :is(time, .buttons) {
+  :global(.vertical) .buttons {
+    justify-content: center;
     width: auto;
     height: auto;
-    justify-content: center;
     writing-mode: horizontal-tb;
-  }
-
-  :global(.vertical) time {
-    overflow: visible;
-  }
-
-  :global(.vertical) .buttons {
-    align-items: center;
   }
 </style>

@@ -196,6 +196,7 @@
     height;
     options.size;
     options.leading;
+    options.length;
     options.isJoined;
     fontFamily();
     // The distance means nothing in the other direction.

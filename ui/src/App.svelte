@@ -66,12 +66,14 @@
     {/if}
     <button class="icon" onclick={closeSearch} title="Close the search"><Icon name="close" /></button>
   {:else if app.isInSettings}
-    <button class="back" onclick={() => app.closeSettings()} title="Back"><Icon name="back" /></button>
-    <h1>{title}</h1>
+    <h1>
+      <button class="back" onclick={() => app.closeSettings()} title="Back"><Icon name="back" /><span>{title}</span></button>
+    </h1>
   {:else}
     {#if category !== null}
-      <a class="back" href="#home" title="All categories"><Icon name="back" /></a>
-      <h1>{title}</h1>
+      <h1>
+        <a class="back" href="#home" title="All categories"><Icon name="back" /><span>{title}</span></a>
+      </h1>
     {/if}
     <div class="tools">
       <button class="icon" onclick={openSearch} title="Search (/)"><Icon name="search" /></button>
@@ -111,6 +113,7 @@
     class="view"
     style:--text-font={fontFamily()}
     style:--text-size="{options.size}px"
+    style:--text-length={options.length}
     style:--text-height={options.leading + (options.isVertical ? 0.4 : 0)}
   >
     {#if app.isLoaded}
@@ -162,14 +165,23 @@
     margin-right: 0.75rem;
   }
 
+  h1 {
+    min-width: 0;
+    margin: 0;
+    font-size: 1.0625rem;
+    font-weight: 600;
+  }
+
   .back {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 2rem;
-    height: 2.5rem;
-    border-radius: 0.3rem;
-    color: var(--muted);
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    max-width: 100%;
+    height: 2.75rem;
+    padding: 0 0.9rem 0 0.4rem;
+    border-radius: 0.5rem;
+    color: var(--soft);
+    text-decoration: none;
   }
 
   .back:hover {
@@ -177,13 +189,8 @@
     color: var(--ink);
   }
 
-  h1 {
-    min-width: 0;
-    margin: 0;
+  .back span {
     overflow: hidden;
-    color: var(--soft);
-    font-size: 1.0625rem;
-    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

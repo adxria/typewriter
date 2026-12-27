@@ -177,13 +177,14 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--ink);
 }
 
-/* Text has free space on both sides, where the time and the buttons appear. */
+/* The buttons appear after the text, and the same space before it keeps it in the
+   middle. The factors make room for the space between the letters. */
 main {
-  --row: 6rem minmax(0, 44rem) 6rem;
+  --row: 6rem minmax(0, calc(var(--text-size) * var(--text-length) * 1.02 + 1px)) 6rem;
 }
 
 main.vertical {
-  --row: 4rem minmax(0, calc(var(--text-size) * 32)) 4rem;
+  --row: 4rem minmax(0, calc(var(--text-size) * var(--text-length) * 1.06 + 1px)) 4rem;
 }
 
 @media (max-width: 52rem) {
@@ -207,11 +208,4 @@ dialog::backdrop {
 
 dialog input {
   background: var(--raised) !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    animation: none !important;
-    transition: none !important;
-  }
 }

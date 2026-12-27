@@ -23,6 +23,8 @@ export const options = $state(
     customFont: "",
     size: 26,
     leading: 1.6,
+    /** How many characters fit in a row. */
+    length: 32,
     isVertical: false,
     isJoined: false,
     isFocused: false,

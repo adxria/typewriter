@@ -48,6 +48,11 @@
     <output>{options.leading.toFixed(1)}</output>
     <input type="range" min="1.2" max="2.6" step="0.1" bind:value={options.leading} />
   </label>
+  <label class="slider">
+    <span>Line length</span>
+    <output>{options.length} characters</output>
+    <input type="range" min="16" max="60" bind:value={options.length} />
+  </label>
 
   <label class="check">
     <input type="checkbox" bind:checked={options.isJoined} />

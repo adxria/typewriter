@@ -41,8 +41,8 @@ kept in `data` too.
 - **Read at your own pace.** New text never moves the page, and each category
   opens where you stopped reading.
 - **Press /** to search, regardless of hiragana, katakana or character width.
-- **Choose how the text looks**: its font, size and line spacing, and whether it
-  runs horizontally or vertically.
+- **Choose how the text looks**: its font, size, line spacing and line length, and
+  whether it runs horizontally or vertically.
 - **Choose in the settings** which category grabbed text goes to, for example one
   for each game. Text from a game mod goes to the category of its game by itself.
   A category with the name of an installed Steam game gets its cover.
