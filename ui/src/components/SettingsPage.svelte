@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { app, nameOf, NO_SHORTCUT, UNCATEGORIZED, type Settings } from "../lib/app.svelte";
+  import { app, nameOf, NO_SHORTCUT, UNCATEGORIZED, type Link, type Settings } from "../lib/app.svelte";
+  import { cleanName } from "../lib/text";
   import Choice from "./Choice.svelte";
   import Icon from "./Icon.svelte";
 
@@ -62,15 +63,16 @@
   let isNaming = $state(false);
   let newName = $state("");
 
-  async function chooseCategory(value: string) {
-    isNaming = value === "new";
+  async function chooseCategory(select: HTMLSelectElement) {
+    isNaming = select.value === "new";
     // Any name is possible, so the values are JSON to tell them from "new".
-    if (!isNaming) await change("category", JSON.parse(value));
+    if (isNaming || (await change("category", JSON.parse(select.value)))) return;
+    select.value = JSON.stringify(settings.category);
   }
 
   async function createCategory(event: SubmitEvent) {
     event.preventDefault();
-    if (await change("category", newName.trim().replace(/\s+/g, " "))) {
+    if (await change("category", cleanName(newName))) {
       isNaming = false;
       newName = "";
     }
@@ -78,7 +80,20 @@
 
   // ---- Links ----
 
-  const links = $state(untrack(() => structuredClone(app.settings.links)));
+  let links = $state<Link[]>([]);
+  /** The saved links and the ones that are being saved, as JSON. */
+  let known = "";
+  let sent = "";
+
+  // Links that were changed in the file replace these.
+  $effect.pre(() => {
+    const saved = JSON.stringify(settings.links);
+    if (saved !== known && saved !== sent) {
+      links = JSON.parse(saved);
+      sent = "";
+    }
+    known = saved;
+  });
 
   /** Links are saved as soon as all of them are complete. */
   function saveLinks() {
@@ -89,7 +104,8 @@
       problems.links = "Not saved yet. Each link needs a name and an address that starts with https://";
       return;
     }
-    if (JSON.stringify(complete) === JSON.stringify(settings.links)) problems.links = "";
+    sent = JSON.stringify(complete);
+    if (sent === known) problems.links = "";
     else change("links", complete);
   }
 
@@ -176,7 +192,7 @@
               <select
                 id="category"
                 value={JSON.stringify(settings.category)}
-                onchange={(event) => chooseCategory(event.currentTarget.value)}
+                onchange={(event) => chooseCategory(event.currentTarget)}
               >
                 {#each [UNCATEGORIZED, ...app.names] as name}
                   <option value={JSON.stringify(name)}>{nameOf(name)}</option>
@@ -264,12 +280,6 @@
 </main>
 
 <style>
-  main {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden auto;
-  }
-
   .page {
     max-width: 54rem;
     margin: 0 auto;

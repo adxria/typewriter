@@ -45,7 +45,11 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && !event.isComposing && isSearching) return closeSearch();
+    if (event.key === "Escape" && !event.isComposing && isSearching) {
+      // It may only be meant for the menu of a result.
+      if (!document.querySelector(":popover-open")) closeSearch();
+      return;
+    }
     if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || app.isInSettings) return;
     if ((event.target as HTMLElement).closest("input, textarea, select, dialog")) return;
     event.preventDefault();
@@ -106,7 +110,11 @@
   {/if}
 </header>
 
-{#if app.notice}<p class="notice" role="status">{app.notice}</p>{/if}
+{#if app.notice}
+  <p class="notice" role="status">{app.notice}</p>
+{:else if app.mistake}
+  <p class="notice" role="status">Could not read the settings: {app.mistake}</p>
+{/if}
 
 <div class="body">
   <div
@@ -224,13 +232,7 @@
 
   #filter {
     inset: 4.4rem 1.5rem auto auto;
-    margin: 0;
     padding: 0.5rem;
-    border: 1px solid var(--edge);
-    border-radius: 0.7rem;
-    background: var(--panel);
-    box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
-    color: inherit;
   }
 
   #filter label {

@@ -68,12 +68,6 @@
 </main>
 
 <style>
-  main {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden auto;
-  }
-
   nav {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));

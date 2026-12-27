@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { on } from "svelte/events";
-  import { app, findSessions, nameOf, NO_SHORTCUT } from "../lib/app.svelte";
+  import { app, findSessions, nameOf, NO_SHORTCUT, type Line } from "../lib/app.svelte";
   import { fontFamily, options } from "../lib/options.svelte";
   import { places, type Place } from "../lib/places.svelte";
   import CategoryDialog from "./CategoryDialog.svelte";
@@ -91,7 +91,8 @@
 
   // ---- Measuring, in the direction of the text ----
 
-  const articles = () => [...view.querySelectorAll<HTMLElement>("article")];
+  // The last scrolling may be reported after the view is gone.
+  const articles = () => [...(view?.querySelectorAll<HTMLElement>("article") ?? [])];
   const idOf = (article: HTMLElement) => Number(article.dataset.id);
   const size = () => (options.isVertical ? view.clientWidth : view.clientHeight);
 
@@ -205,8 +206,13 @@
     untrack(hold);
   });
 
+  /** The keys for scrolling only work while this has the focus. */
+  const focus = () => view.focus({ preventScroll: true });
+
   /** Changes the position, even if the same lines stay on the page. */
   function jump(goal: Place | null) {
+    // The button that was pressed may disappear.
+    focus();
     goTo(goal);
     if (!goal) view.scrollTo(0, 0);
     requestAnimationFrame(hold);
@@ -242,6 +248,7 @@
   function stayHere() {
     before = null;
     isPeeking = false;
+    focus();
     look();
   }
 
@@ -277,11 +284,10 @@
     pointed = article && idOf(article);
   }
 
-  // The keys for scrolling should work at once.
-  onMount(() => view.focus({ preventScroll: true }));
+  onMount(focus);
 
   /** Without the lines that a filter hides. */
-  const idsOf = (session: number) => lines.map(({ id }) => id).filter((id) => sessions.get(id) === session);
+  const idsOf = (session: Line) => lines.map(({ id }) => id).filter((id) => sessions.get(id) === session);
 
   const emptyText = $derived.by(() => {
     if (app.categories.get(category)?.length) return "All text here is hidden. Choose what to show with the filter above.";
@@ -309,8 +315,8 @@
     {#each shown as line, index (line.id)}
       {const session = $derived(sessions.get(line.id)!)}
       {#if index ? sessions.get(shown[index - 1].id) !== session : from === 0}
-        <h2>
-          <span>{day.format(app.categories.get(category)?.find(({ id }) => id === session)?.time)}</span>
+        <h2 class="row">
+          <span>{day.format(session.time)}</span>
           <Menu
             items={() => [
               { label: "Move to a category", run: () => (moving = idsOf(session)) },
@@ -319,7 +325,7 @@
           />
         </h2>
       {/if}
-      {#if line.id === mark}<p class="mark"><span>New</span></p>{/if}
+      {#if line.id === mark}<p class="row mark"><span>New</span></p>{/if}
       <LineView {line} isTarget={line.id === target} isDimmed={isFocusing && line.id !== pointed} />
     {/each}
   </div>
@@ -341,7 +347,6 @@
 
 {#if moving}
   <CategoryDialog
-    title="Move to a category"
     name={category}
     onclose={(name) => {
       if (name !== null && name !== category && moving) app.move(moving, name, category);
@@ -353,9 +358,6 @@
 <style>
   /* The position is kept by hand, in both directions. */
   main {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden auto;
     overflow-anchor: none;
     outline: 0;
   }
@@ -375,14 +377,7 @@
     padding: 0 3rem 0.75rem 45vw;
   }
 
-  h2,
-  .mark {
-    display: grid;
-    grid-template-columns: var(--row);
-    justify-content: center;
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 400;
+  .row {
     user-select: none;
   }
 
@@ -390,11 +385,6 @@
     align-items: center;
     padding-block: 3.5rem 1.5rem;
     color: var(--soft);
-  }
-
-  h2 span,
-  .mark span {
-    grid-column: 2;
   }
 
   h2 :global(.icon) {
@@ -423,8 +413,7 @@
     content: "";
   }
 
-  .vertical h2,
-  .vertical .mark {
+  .vertical .row {
     height: 100%;
   }
 

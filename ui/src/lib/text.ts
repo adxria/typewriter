@@ -23,8 +23,12 @@ export function searchable(text: string): string {
     .replace(/[ァ-ヶ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60));
 }
 
+/** Names of categories fit on one line. */
+export const cleanName = (name: string) => name.trim().replace(/\s+/g, " ");
+
 /** Finds where the search text is, as positions in the original text. */
 function findHits(text: string, needle: string): [number, number][] {
+  if (!needle) return [];
   let folded = "";
   const starts: number[] = [];
   const ends: number[] = [];
@@ -37,7 +41,7 @@ function findHits(text: string, needle: string): [number, number][] {
     }
   }
   const hits: [number, number][] = [];
-  let position = needle ? folded.indexOf(needle) : -1;
+  let position = folded.indexOf(needle);
   while (position >= 0) {
     hits.push([starts[position], ends[position + needle.length - 1]]);
     position = folded.indexOf(needle, position + needle.length);

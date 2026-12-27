@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../lib/app.svelte";
+  import { cleanName } from "../lib/text";
 
   interface Props {
-    title: string;
     name: string;
     /** Gets null if the user cancels. */
     onclose: (name: string | null) => void;
   }
-  let { title, name, onclose }: Props = $props();
+  let { name, onclose }: Props = $props();
 
   let dialog: HTMLDialogElement;
   let input: HTMLInputElement;
@@ -20,13 +20,13 @@
   });
 
   function close() {
-    onclose(dialog.returnValue === "save" ? input.value.trim().replace(/\s+/g, " ") : null);
+    onclose(dialog.returnValue === "save" ? cleanName(input.value) : null);
   }
 </script>
 
 <dialog bind:this={dialog} onclose={close} aria-labelledby="category-title">
   <form method="dialog">
-    <h2 id="category-title">{title}</h2>
+    <h2 id="category-title">Move to a category</h2>
     <input bind:this={input} list="names" placeholder="Uncategorized" aria-labelledby="category-title" autocomplete="off" />
     <datalist id="names">
       {#each app.names as name}<option value={name}></option>{/each}
@@ -41,6 +41,19 @@
 <style>
   dialog {
     width: min(26rem, 92vw);
+    padding: 0;
+    border: 0;
+    border-radius: 0.9rem;
+    background: var(--panel);
+    color: inherit;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.7);
+  }
+
+  form input {
+    background: var(--raised);
   }
 
   form {

@@ -39,6 +39,12 @@ class Places {
     if (!this.#timer) this.#timer = setTimeout(() => this.#save(), SAVE_DELAY);
   }
 
+  /** Text that was moved to a new category has been read as far as before. */
+  inherit(category: string, before: string) {
+    const old = this.#progress[before];
+    if (old && !this.#progress[category]) this.set(category, old.place, old.seen);
+  }
+
   /** Reads what is saved, because another tab may have been used. */
   reload(lines: Line[]) {
     this.#save();

@@ -76,13 +76,7 @@
     position: fixed;
     inset: auto;
     min-width: 11rem;
-    margin: 0;
     padding: 0.4rem;
-    border: 1px solid var(--edge);
-    border-radius: 0.7rem;
-    background: var(--panel);
-    box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
-    color: var(--ink);
     font-size: 1rem;
     font-weight: 400;
     line-height: 1.5;

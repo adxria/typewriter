@@ -37,6 +37,8 @@ interface Message {
 
 export const NO_SHORTCUT = "none";
 
+const NOT_RUNNING = "typewriter is not running";
+
 /** The category of text without one. */
 export const UNCATEGORIZED = "";
 
@@ -52,8 +54,6 @@ export const addressOf = (category: string) => `#${new URLSearchParams({ categor
 
 const SETTINGS = "#settings";
 
-const readAddress = () => new URLSearchParams(location.hash.slice(1)).get("category");
-
 class App {
   /** Oldest first. */
   lines = $state.raw<Line[]>([]);
@@ -66,12 +66,15 @@ class App {
     port: 0,
     links: [],
   });
+  #address = $state(location.hash);
   /** The category that is shown, or null on the main page. */
-  category = $state(readAddress());
-  isInSettings = $state(location.hash === SETTINGS);
+  category = $derived(new URLSearchParams(this.#address.slice(1)).get("category"));
+  isInSettings = $derived(this.#address === SETTINGS);
   hiddenLabels = $state.raw(new Set<string>(JSON.parse(localStorage.getItem("hiddenLabels") ?? "[]")));
-  /** A problem that lasts. */
+  /** A problem with the connection. */
   notice = $state("");
+  /** A mistake in the settings file. */
+  mistake = $state("");
   message = $state.raw<Message | null>(null);
   /** The line that the user wants to see in its category. */
   target: number | null = null;
@@ -105,10 +108,7 @@ class App {
   );
 
   start() {
-    addEventListener("hashchange", () => {
-      this.category = readAddress();
-      this.isInSettings = location.hash === SETTINGS;
-    });
+    addEventListener("hashchange", () => (this.#address = location.hash));
     this.#otherTabs.onmessage = () => {
       this.#disconnect();
       this.notice = "This page is open in another tab. Click here to use this one.";
@@ -183,7 +183,7 @@ class App {
     if (category === this.category) return;
     this.say(`New text in ${nameOf(category)}`, {
       label: "Open",
-      run: () => (location.hash = addressOf(category)),
+      run: () => this.#go(addressOf(category)),
     });
   }
 
@@ -227,7 +227,7 @@ class App {
       const response = await fetch(path, { method, body: JSON.stringify(body) });
       return response.ok ? null : await response.text();
     } catch {
-      return "typewriter is not running";
+      return NOT_RUNNING;
     }
   }
 
@@ -246,6 +246,7 @@ class App {
   async move(ids: number[], category: string, before: string) {
     const error = await this.send("POST", "/api/move", { ids, game: category });
     if (error) return this.say(`Could not move: ${error}`);
+    places.inherit(category, before);
     this.say(`Moved to ${nameOf(category)}`, {
       label: "Undo",
       run: () => this.move(ids, before, category),
@@ -256,26 +257,35 @@ class App {
   open(line: Line) {
     this.showLabel(labelOf(line), true);
     this.target = line.id;
-    location.hash = addressOf(categoryOf(line));
+    this.#go(addressOf(categoryOf(line)));
+  }
+
+  /** The browser only reports a new address later, when the category before may
+   * have used the target already. */
+  #go(address: string) {
+    location.hash = address;
+    this.#address = location.hash;
   }
 
   openSettings() {
     this.#before = location.hash || "#home";
-    location.hash = SETTINGS;
+    this.#go(SETTINGS);
   }
 
   closeSettings() {
-    location.hash = this.#before;
+    this.#go(this.#before);
   }
 
-  /** Returns whether it worked. */
-  async loadSettings(): Promise<boolean> {
-    const response = await fetch("/api/settings").catch(() => null);
-    // The notice about the missing app appears as soon as connecting fails.
-    if (!response) return false;
-    if (response.ok) this.settings = await response.json();
-    else this.say(`Could not read the settings: ${await response.text()}`);
-    return response.ok;
+  /** Returns what went wrong, or null. */
+  async loadSettings(): Promise<string | null> {
+    try {
+      const response = await fetch("/api/settings");
+      if (response.ok) this.settings = await response.json();
+      this.mistake = response.ok ? "" : await response.text();
+      return this.mistake || null;
+    } catch {
+      return NOT_RUNNING;
+    }
   }
 
   /** Returns what went wrong, or null. */
@@ -283,7 +293,8 @@ class App {
     // One after the other, so that no change is lost.
     const change = this.#changes.then(async () => {
       // The other settings may have been changed in the menu of the app.
-      if (!(await this.loadSettings())) return "typewriter is not running";
+      const mistake = await this.loadSettings();
+      if (mistake) return mistake;
       const settings = { ...this.settings, ...changed };
       const error = await this.send("PUT", "/api/settings", settings);
       if (error) return error;
@@ -302,15 +313,15 @@ class App {
 
 export const app = new App();
 
-/** Finds out which session each line belongs to: the id of its first line. */
-export function findSessions(lines: Line[]): Map<number, number> {
-  const sessions = new Map<number, number>();
-  let session = 0;
-  let last = -Infinity;
-  for (const { id, time } of lines) {
-    if (time - last > SESSION_BREAK) session = id;
-    last = time;
-    sessions.set(id, session);
+/** Finds the first line of the session that each line belongs to. */
+export function findSessions(lines: Line[]): Map<number, Line> {
+  const sessions = new Map<number, Line>();
+  let first: Line | undefined;
+  let last = 0;
+  for (const line of lines) {
+    if (!first || line.time - last > SESSION_BREAK) first = line;
+    last = line.time;
+    sessions.set(line.id, first);
   }
   return sessions;
 }

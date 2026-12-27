@@ -4,15 +4,30 @@
     label: string;
     options: [Value, string][];
     value: Value;
-    onchange: (value: Value) => void;
+    /** Returns whether the new value is in use. */
+    onchange: (value: Value) => Promise<boolean>;
   }
   let { name, label, options, value, onchange }: Props = $props();
+
+  const inputs: HTMLInputElement[] = [];
+
+  async function choose(option: Value) {
+    if (await onchange(option)) return;
+    for (const input of inputs) input.checked = input.value === value;
+  }
 </script>
 
 <div role="radiogroup" aria-label={label}>
-  {#each options as [option, text] (option)}
+  {#each options as [option, text], index}
     <label>
-      <input type="radio" {name} value={option} checked={option === value} onchange={() => onchange(option)} />
+      <input
+        bind:this={inputs[index]}
+        type="radio"
+        {name}
+        value={option}
+        checked={option === value}
+        onchange={() => choose(option)}
+      />
       {text}
     </label>
   {/each}

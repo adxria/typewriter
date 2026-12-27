@@ -60,11 +60,6 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
-  color: var(--muted);
-  cursor: default;
-}
-
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -147,7 +142,7 @@ input[type="range"]::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
-.button:hover:enabled {
+.button:hover {
   background: var(--edge);
 }
 
@@ -177,6 +172,22 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--ink);
 }
 
+/* The content of the page, which scrolls below the header. */
+main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+[popover] {
+  margin: 0;
+  border: 1px solid var(--edge);
+  border-radius: 0.7rem;
+  background: var(--panel);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+  color: var(--ink);
+}
+
 /* The buttons appear after the text, and the same space before it keeps it in the
    middle. The factors make room for the space between the letters. */
 main {
@@ -193,19 +204,16 @@ main.vertical {
   }
 }
 
-dialog {
-  width: min(28rem, 92vw);
-  padding: 0;
-  border: 0;
-  border-radius: 0.9rem;
-  background: var(--panel);
-  color: inherit;
+/* Something between the texts, such as a heading. */
+.row {
+  display: grid;
+  grid-template-columns: var(--row);
+  justify-content: center;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 400;
 }
 
-dialog::backdrop {
-  background: rgb(0 0 0 / 0.7);
-}
-
-dialog input {
-  background: var(--raised) !important;
+.row > span {
+  grid-column: 2;
 }

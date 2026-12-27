@@ -39,12 +39,12 @@
 <main bind:this={view} class={{ joined: options.isJoined }}>
   <div class="column">
     {#if needle}
-      <p role="status">
+      <p class="row" role="status">
         <span>{results.length ? `${results.length} ${results.length === 1 ? "text" : "texts"}, newest first` : `No text contains “${query.trim()}”.`}</span>
       </p>
     {/if}
     {#each results.slice(0, limit) as line, index (line.id)}
-      {#if !index || groupOf(results[index - 1]) !== groupOf(line)}<h2><span>{groupOf(line)}</span></h2>{/if}
+      {#if !index || groupOf(results[index - 1]) !== groupOf(line)}<h2 class="row"><span>{groupOf(line)}</span></h2>{/if}
       <LineView {line} {needle} onopen={() => onopen(line)} />
     {/each}
     {#if results.length > limit}
@@ -54,25 +54,8 @@
 </main>
 
 <style>
-  main {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden auto;
-  }
-
   .column {
     padding: 1.5rem 1.5rem 45vh;
-  }
-
-  p,
-  h2 {
-    display: grid;
-    grid-template-columns: var(--row);
-    justify-content: center;
-    margin: 0;
-    color: var(--soft);
-    font-size: 1rem;
-    font-weight: 400;
   }
 
   p {
@@ -81,10 +64,7 @@
 
   h2 {
     padding-block: 2.5rem 1rem;
-  }
-
-  span {
-    grid-column: 2;
+    color: var(--soft);
   }
 
   .button {

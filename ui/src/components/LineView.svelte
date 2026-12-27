@@ -1,3 +1,7 @@
+<script lang="ts" module>
+  const full = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+</script>
+
 <script lang="ts">
   import { untrack } from "svelte";
   import { app, labelOf, type Line } from "../lib/app.svelte";
@@ -18,8 +22,6 @@
     isDimmed?: boolean;
   }
   let { line, needle = "", onopen, isTarget = false, isDimmed = false }: Props = $props();
-
-  const full = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
   const rows = $derived(split(line.text, needle));
   const plain = $derived(options.isJoined ? joinLines(line.text) : line.text);
@@ -54,16 +56,17 @@
   ];
 
   function editor(input: HTMLTextAreaElement) {
-    input.value = untrack(() => line.text);
+    const { id, text: before } = untrack(() => line);
+    input.value = before;
     input.focus();
     let isDone = false;
     const finish = async (isSaved: boolean) => {
       if (isDone) return;
       isDone = true;
       const text = input.value.trim();
-      if (isSaved && !text) app.remove([line.id]);
-      if (isSaved && text && text !== line.text) {
-        const error = await app.send("PUT", `/api/lines/${line.id}`, { text });
+      if (isSaved && !text) app.remove([id]);
+      if (isSaved && text && text !== before) {
+        const error = await app.send("PUT", `/api/lines/${id}`, { text });
         if (error) {
           app.say(`Could not save: ${error}`);
           isDone = false;
@@ -84,8 +87,11 @@
         finish(false);
       }
     };
-    // Browsers also report that a removed field has lost the focus.
-    return () => (input.onblur = null);
+    return () => {
+      // Only some browsers report that a removed field has lost the focus.
+      input.onblur = null;
+      queueMicrotask(() => finish(true));
+    };
   }
 </script>
 
@@ -183,6 +189,7 @@
 
   textarea {
     display: block;
+    field-sizing: content;
     inline-size: calc(100% + 1.8rem);
     margin-inline: -0.9rem;
     padding-block: 0;
