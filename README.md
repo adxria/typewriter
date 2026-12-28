@@ -47,6 +47,10 @@ kept in `data` too.
   opens where you stopped reading.
 - **Press A and D** to switch between the tabs of a game, such as subtitles and
   notes. Its mod decides which ones there are.
+- **See and hear the scene again.** Text that you grab has a small picture of the
+  game beside it. Subtitles from a mod can have one too, and a button that plays
+  their sound. You can turn both off, and the page of the mod shows how much space
+  they need.
 - **Press /** to search, regardless of hiragana, katakana or character width.
 - **Choose how the text looks**: its font, size, line spacing and line length, and
   whether it runs horizontally or vertically.
