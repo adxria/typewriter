@@ -24,6 +24,7 @@
   });
 
   const hasPictures = $derived(options.hasPictures && results.some(({ picture }) => picture));
+  const hasSounds = $derived(results.some(({ sound }) => sound));
 
   let limit = $state(CHUNK);
   let view: HTMLElement;
@@ -38,7 +39,7 @@
     category === null ? `${nameOf(categoryOf(line))}, ${day.format(line.time)}` : day.format(line.time);
 </script>
 
-<main bind:this={view} class={{ joined: options.isJoined, pictures: hasPictures }}>
+<main bind:this={view} class={{ joined: options.isJoined, pictures: hasPictures, sounds: hasSounds }}>
   <div class="column">
     {#if needle}
       <p class="row" role="status">

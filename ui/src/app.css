@@ -196,6 +196,21 @@ main {
   font-weight: 600;
 }
 
+/* A description and the control that belongs to it. */
+.page .setting {
+  display: flex;
+  gap: 1rem 3rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+@media (max-width: 48rem) {
+  .page .setting {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 [popover] {
   margin: 0;
   border: 1px solid var(--edge);
@@ -208,16 +223,22 @@ main {
 /* The buttons appear after the text, and the same space before it keeps it in the
    middle. The factors make room for the space between the letters. */
 main {
-  --before: 6rem;
-  --after: 6rem;
+  /* The space for the play button, if there is one. */
+  --play: 0rem;
+  --before: calc(6rem + var(--play));
+  --after: calc(6rem + var(--play));
   --letters: 1.02;
   --picture: 13rem;
   --row: var(--before) minmax(0, calc(var(--text-size) * var(--text-length) * var(--letters) + 1px)) var(--after);
 }
 
+main.sounds {
+  --play: 2.5rem;
+}
+
 main.vertical {
-  --before: 4rem;
-  --after: 4rem;
+  --before: calc(4rem + var(--play));
+  --after: calc(4rem + var(--play));
   --letters: 1.06;
 }
 
@@ -239,7 +260,7 @@ main.vertical.pictures {
 @media (max-width: 52rem) {
   main:not(.vertical) {
     --picture: min(20rem, 100%);
-    --row: 0 minmax(0, 1fr) 5.5rem;
+    --row: 0 minmax(0, 1fr) calc(5.5rem + var(--play));
   }
 }
 

@@ -10,15 +10,19 @@
     done: "M5 12.5l4.5 4.5L19 7.5",
     more: "M4.9 12a.6.6 0 1 0 1.2 0 .6.6 0 1 0-1.2 0M11.4 12a.6.6 0 1 0 1.2 0 .6.6 0 1 0-1.2 0M17.9 12a.6.6 0 1 0 1.2 0 .6.6 0 1 0-1.2 0",
     open: "M9 5H4v15h15v-5M13 4h7v7M20 4l-9 9",
+    play: "M8 5.5v13l10.5-6.5z",
+    stop: "M7 7h10v10H7z",
     end: "M12 4v11M7 10.5l5 5 5-5M5 20h14",
   };
 </script>
 
 <script lang="ts">
   let { name }: { name: keyof typeof PATHS } = $props();
+
+  const isFilled = $derived(name === "play" || name === "stop");
 </script>
 
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>
+<svg viewBox="0 0 24 24" aria-hidden="true" class={{ filled: isFilled }}><path d={PATHS[name]} /></svg>
 
 <style>
   svg {
@@ -30,5 +34,9 @@
     stroke-width: 1.6;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+
+  .filled {
+    fill: currentColor;
   }
 </style>

@@ -1,6 +1,6 @@
 import { places } from "./places.svelte";
 import { load, save } from "./storage";
-import { countPictures, searchable } from "./text";
+import { countPictures, countTexts, searchable } from "./text";
 
 export interface Line {
   id: number;
@@ -12,6 +12,8 @@ export interface Line {
   game?: string;
   /** The size of its picture in bytes, if there is one. */
   picture?: number;
+  /** The same for its sound. */
+  sound?: number;
 }
 
 /** The tabs of a game, as its mod has sent them. */
@@ -47,6 +49,8 @@ export interface Settings {
   language: "ja" | "other";
   /** Whether pictures are saved with new texts. */
   pictures: boolean;
+  /** Whether the sound of new lines is saved. */
+  sound: boolean;
   /** Where text goes that the user grabs. */
   category: string;
   port: number;
@@ -103,6 +107,7 @@ class App {
     output: "both",
     language: "other",
     pictures: true,
+    sound: true,
     category: UNCATEGORIZED,
     port: 0,
     links: [],
@@ -124,6 +129,9 @@ class App {
   moving = $state.raw<Moving | null>(null);
   /** The line whose picture is shown in full size. */
   enlarged = $state.raw<Line | null>(null);
+  /** The id of the line that can be heard. */
+  playing = $state<number | null>(null);
+  #audio = new Audio();
   isSearching = $state(false);
   /** A problem with the connection. */
   notice = $state("");
@@ -164,6 +172,7 @@ class App {
 
   start() {
     addEventListener("hashchange", () => this.#arrive());
+    this.#audio.onended = () => (this.playing = null);
     this.#otherTabs.onmessage = () => {
       this.#disconnect();
       this.notice = "This page is open in another tab. Click here to use this one.";
@@ -332,6 +341,27 @@ class App {
     this.#go("#home");
   }
 
+  // ---- Sound ----
+
+  /** Plays the sound of a line, or stops it. */
+  async play(line: Line) {
+    this.#audio.pause();
+    if (this.playing === line.id) {
+      this.playing = null;
+      return;
+    }
+    this.playing = line.id;
+    this.#audio.src = `/api/sounds/${line.id}?${line.time}`;
+    try {
+      await this.#audio.play();
+    } catch (error) {
+      // Another line was played before this one had loaded.
+      if ((error as Error).name === "AbortError") return;
+      this.playing = null;
+      this.say("Could not play the sound");
+    }
+  }
+
   // ---- Messages ----
 
   say(text: string, action?: Message["action"]) {
@@ -359,6 +389,11 @@ class App {
   /** Deletes the pictures of these lines, but not their text. */
   removePictures(ids: number[]) {
     return this.#delete("/api/pictures", ids, `Deleted ${countPictures(ids.length)}`);
+  }
+
+  /** Deletes the sound of these lines, but not their text. */
+  removeSounds(ids: number[]) {
+    return this.#delete("/api/sounds", ids, `Deleted the sound of ${countTexts(ids.length)}`);
   }
 
   async #delete(path: string, ids: number[], done: string) {

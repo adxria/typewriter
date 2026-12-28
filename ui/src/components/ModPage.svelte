@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ALL, app } from "../lib/app.svelte";
   import { countPictures, countTexts, describeSize } from "../lib/text";
+  import Choice from "./Choice.svelte";
 
   let { game }: { game: string } = $props();
 
@@ -8,9 +9,17 @@
   const old = $derived(app.oldTabs(game));
 
   const pictured = $derived(app.linesIn(game, ALL).filter(({ picture }) => picture));
-  const size = $derived(pictured.reduce((sum, { picture = 0 }) => sum + picture, 0));
+  const pictureSize = $derived(pictured.reduce((sum, { picture = 0 }) => sum + picture, 0));
+  const spoken = $derived(app.linesIn(game, ALL).filter(({ sound }) => sound));
+  const soundSize = $derived(spoken.reduce((sum, { sound = 0 }) => sum + sound, 0));
 
   const count = (id: string) => countTexts(app.linesIn(game, id).length);
+
+  async function changeSound(sound: boolean): Promise<boolean> {
+    const error = await app.changeSettings({ sound });
+    if (error) app.say(`Could not save this: ${error}`);
+    return !error;
+  }
 
   function move(event: SubmitEvent, id: string) {
     event.preventDefault();
@@ -19,6 +28,14 @@
     app.moveToTab(ids, game, target, id);
   }
 </script>
+
+{#snippet storage(size: number, count: string)}
+  <p class="size"><strong>{describeSize(size)}</strong><span>{count}</span></p>
+  <p>
+    If you delete this, the texts stay. You can still undo it at first, so the space only becomes free when you start
+    typewriter again.
+  </p>
+{/snippet}
 
 <main>
   <div class="page">
@@ -62,14 +79,36 @@
     <section>
       <h2>Pictures</h2>
       {#if pictured.length}
-        <p class="size"><strong>{describeSize(size)}</strong><span>{countPictures(pictured.length)}</span></p>
-        <p>
-          If you delete them, the texts stay. You can still undo it at first, so the space only becomes free when you
-          start typewriter again.
-        </p>
+        {@render storage(pictureSize, countPictures(pictured.length))}
         <button class="button" onclick={() => app.removePictures(pictured.map(({ id }) => id))}>Delete all pictures</button>
       {:else}
         <p>There are no pictures of this game.</p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>Sound</h2>
+      <div class="setting">
+        <p>
+          Saves what you hear in the game with each spoken line, if the mod supports it. This applies to all your games.
+          Sound that is already saved stays when you turn it off.
+        </p>
+        <Choice
+          name="sound"
+          label="Save the sound of spoken lines"
+          options={[
+            ["on", "On"],
+            ["off", "Off"],
+          ]}
+          value={app.settings.sound ? "on" : "off"}
+          onchange={(sound) => changeSound(sound === "on")}
+        />
+      </div>
+      {#if spoken.length}
+        {@render storage(soundSize, countTexts(spoken.length))}
+        <button class="button" onclick={() => app.removeSounds(spoken.map(({ id }) => id))}>Delete all sound</button>
+      {:else}
+        <p>There is no sound of this game.</p>
       {/if}
     </section>
 
@@ -127,6 +166,10 @@
 
   .size strong {
     font-size: 1.25rem;
+  }
+
+  .setting {
+    margin-bottom: 1.5rem;
   }
 
   form {

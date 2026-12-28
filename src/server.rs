@@ -25,6 +25,8 @@ use tiny_http::{Method, Request, Server, StatusCode};
 use crate::{
     config::{self, Config},
     history::{History, Line, NewLine, Source},
+    media::Kind,
+    recorder::{Moment, News},
     shortcut::Shortcut,
     steam,
     tabs::Shape,
@@ -45,6 +47,7 @@ const CSS: &str = "text/css; charset=utf-8";
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 const PNG: &str = "image/png";
 const JPEG: &str = "image/jpeg";
+const M4A: &str = "audio/mp4";
 const JSON: &str = "application/json";
 const TEXT: &str = "text/plain; charset=utf-8";
 
@@ -74,6 +77,8 @@ pub enum Event {
     StopRecording,
     /// The program with this number shows the text of a line since this time.
     Picture(Line, u32, Instant),
+    /// Something has happened at this time to a line that a game speaks.
+    Sound(Instant, News),
 }
 
 #[derive(Deserialize)]
@@ -213,6 +218,11 @@ impl Page {
 
     fn answer(&self, method: &Method, path: &str, request: &mut Request) -> Result<Reply, Reply> {
         let line = path.strip_prefix("/api/lines/");
+        // Pictures and sound have the same addresses, except for the first word.
+        let file = path
+            .strip_prefix("/api/")
+            .and_then(|path| path.split_once('/'))
+            .and_then(|(kind, rest)| Some((Kind::named(kind)?, rest)));
         match (method, path) {
             (Method::Get, "/") => Ok(Reply::new(HTML, include_bytes!("../ui/dist/index.html"))),
             (Method::Get, "/page.css") => {
@@ -232,13 +242,7 @@ impl Page {
                     None => Reply::done(),
                 })
             }
-            (Method::Get, _) if let Some(id) = path.strip_prefix("/api/pictures/") => {
-                let picture = id.parse().ok().and_then(|id| self.history.picture(id));
-                match picture {
-                    Some(picture) => Ok(Reply::new(JPEG, &picture)),
-                    None => Err(Reply::error(404, "there is no picture")),
-                }
-            }
+            (Method::Get, _) if let Some((kind, id)) = file => self.file(kind, id),
             (Method::Get, "/api/settings") => Reply::json(200, &Config::load(&self.config)?),
             (Method::Post, "/api/shortcut") => match self.record_shortcut() {
                 Some(shortcut) => Reply::json(200, &shortcut),
@@ -258,14 +262,29 @@ impl Page {
             }
             (Method::Post, "/api/lines") => {
                 let new: NewLine = read_json(request)?;
-                let process = new.process;
+                let NewLine { process, sound, .. } = new;
+                if sound && process.is_none() {
+                    return Err(Reply::error(400, "sound needs the number of the process"));
+                }
                 let time = Instant::now();
                 let line = self.history.add(new, Source::Mod)?;
                 let reply = Reply::json(201, &line);
                 if let Some(process) = process {
+                    if sound {
+                        (self.tell)(Event::Sound(time, News::Started(line.clone(), process)));
+                    }
                     (self.tell)(Event::Picture(line, process, time));
                 }
                 reply
+            }
+            (Method::Put, _)
+                if let Some(id) = line.and_then(|line| line.strip_suffix("/sound"))
+                    && let Ok(id) = id.parse() =>
+            {
+                let time = Instant::now();
+                let moment: Moment = read_json(request)?;
+                (self.tell)(Event::Sound(time, News::Changed(id, moment)));
+                Ok(Reply::done())
             }
             (Method::Post, "/api/delete") => {
                 let ids: Vec<u64> = read_json(request)?;
@@ -277,14 +296,14 @@ impl Page {
                 self.history.restore(&ids)?;
                 Ok(Reply::done())
             }
-            (Method::Post, "/api/pictures/delete") => {
+            (Method::Post, _) if let Some((kind, "delete")) = file => {
                 let ids: Vec<u64> = read_json(request)?;
-                self.history.delete_pictures(&ids)?;
+                self.history.delete_files(kind, &ids)?;
                 Ok(Reply::done())
             }
-            (Method::Post, "/api/pictures/restore") => {
+            (Method::Post, _) if let Some((kind, "restore")) = file => {
                 let ids: Vec<u64> = read_json(request)?;
-                self.history.restore_pictures(&ids)?;
+                self.history.restore_files(kind, &ids)?;
                 Ok(Reply::done())
             }
             (Method::Post, "/api/move") => {
@@ -312,6 +331,18 @@ impl Page {
                 }
             }
             _ => Err(Reply::error(404, "there is nothing here")),
+        }
+    }
+
+    fn file(&self, kind: Kind, id: &str) -> Result<Reply, Reply> {
+        let mime = match kind {
+            Kind::Picture => JPEG,
+            Kind::Sound => M4A,
+        };
+        let file = id.parse().ok().and_then(|id| self.history.file(kind, id));
+        match file {
+            Some(file) => Ok(Reply::new(mime, &file)),
+            None => Err(Reply::error(404, &format!("there is no {kind}"))),
         }
     }
 
@@ -548,28 +579,38 @@ mod tests {
     }
 
     #[test]
-    fn shows_pictures() {
-        let app = App::start();
-        app.send("POST /api/lines", "", r#"{"text":"a"}"#);
-        assert_eq!(app.send("GET /api/pictures/1", "", "").0, 404);
-        assert_eq!(app.send("GET /api/pictures/../config.toml", "", "").0, 404);
-        let line: Value = serde_json::from_str(&app.saved()).unwrap();
-        let media = app.folder.path.join("media");
-        fs::create_dir_all(&media).unwrap();
-        fs::write(media.join(format!("1-{}.jpg", line["time"])), "picture").unwrap();
-        let (status, answer) = app.send("GET /api/pictures/1?5", "", "");
-        assert_eq!(status, 200);
-        assert!(answer.contains("image/jpeg") && answer.ends_with("picture"));
-        let other = "Sec-Fetch-Site: cross-site\r\n";
-        assert_eq!(app.send("GET /api/pictures/1", other, "").0, 403);
+    fn hands_out_pictures_and_sound() {
+        for (kind, extension, mime) in [
+            ("pictures", "jpg", "image/jpeg"),
+            ("sounds", "m4a", "audio/mp4"),
+        ] {
+            let app = App::start();
+            let get = format!("GET /api/{kind}/1");
+            let delete = format!("POST /api/{kind}/delete");
+            let restore = format!("POST /api/{kind}/restore");
+            app.send("POST /api/lines", "", r#"{"text":"a"}"#);
+            assert_eq!(app.send(&get, "", "").0, 404);
+            let outside = format!("GET /api/{kind}/../config.toml");
+            assert_eq!(app.send(&outside, "", "").0, 404);
+            let line: Value = serde_json::from_str(&app.saved()).unwrap();
+            let media = app.folder.path.join("media");
+            fs::create_dir_all(&media).unwrap();
+            let name = format!("1-{}.{extension}", line["time"]);
+            fs::write(media.join(name), "content").unwrap();
+            let (status, answer) = app.send(&format!("{get}?5"), "", "");
+            assert_eq!(status, 200);
+            assert!(answer.contains(mime) && answer.ends_with("content"));
+            let other = "Sec-Fetch-Site: cross-site\r\n";
+            assert_eq!(app.send(&get, other, "").0, 403);
 
-        // The picture was not there yet when the app started.
-        app.send("POST /api/pictures/restore", "", "[1]");
-        assert_eq!(app.send("POST /api/pictures/delete", other, "[1]").0, 403);
-        assert_eq!(app.send("POST /api/pictures/delete", "", "[1]").0, 204);
-        assert_eq!(app.send("GET /api/pictures/1", "", "").0, 404);
-        assert_eq!(app.send("POST /api/pictures/restore", "", "[1]").0, 204);
-        assert_eq!(app.send("GET /api/pictures/1", "", "").0, 200);
+            // The file was not there yet when the app started.
+            app.send(&restore, "", "[1]");
+            assert_eq!(app.send(&delete, other, "[1]").0, 403);
+            assert_eq!(app.send(&delete, "", "[1]").0, 204);
+            assert_eq!(app.send(&get, "", "").0, 404);
+            assert_eq!(app.send(&restore, "", "[1]").0, 204);
+            assert_eq!(app.send(&get, "", "").0, 200);
+        }
     }
 
     #[test]
@@ -588,6 +629,39 @@ mod tests {
                 .0,
             400
         );
+    }
+
+    #[test]
+    fn passes_on_what_happens_to_the_sound() {
+        let app = App::start();
+        let body = r#"{"text":"a","process":42,"sound":true}"#;
+        assert_eq!(app.send("POST /api/lines", "", body).0, 201);
+        assert!(matches!(
+            app.events.try_recv(),
+            Ok(Event::Sound(_, News::Started(line, 42))) if line.id == 1
+        ));
+        assert!(matches!(app.events.try_recv(), Ok(Event::Picture(..))));
+        for (name, moment) in [
+            ("paused", Moment::Paused),
+            ("continued", Moment::Continued),
+            ("ended", Moment::Ended),
+        ] {
+            let body = format!("\"{name}\"");
+            assert_eq!(app.send("PUT /api/lines/1/sound", "", &body).0, 204);
+            assert!(matches!(
+                app.events.try_recv(),
+                Ok(Event::Sound(_, News::Changed(1, it))) if it == moment
+            ));
+        }
+        for (request, body, expected) in [
+            ("PUT /api/lines/1/sound", "\"stopped\"", 400),
+            ("PUT /api/lines/a/sound", "\"ended\"", 404),
+            ("POST /api/lines", r#"{"text":"a","sound":true}"#, 400),
+        ] {
+            assert_eq!(app.send(request, "", body).0, expected, "{request}");
+        }
+        assert_eq!(app.saved().lines().count(), 1);
+        assert!(app.events.try_recv().is_err());
     }
 
     #[test]

@@ -131,6 +131,12 @@
     {/if}
   </div>
   <div class="buttons">
+    {#if line.sound}
+      {const isPlaying = $derived(app.playing === line.id)}
+      <button class="icon play" title={isPlaying ? "Stop" : "Play the sound"} onclick={() => app.play(line)}>
+        <Icon name={isPlaying ? "stop" : "play"} />
+      </button>
+    {/if}
     {#if onopen}
       <button class="icon" title="Show in its place" onclick={onopen}><Icon name="open" /></button>
     {:else}
@@ -159,16 +165,20 @@
   }
 
   .buttons {
+    grid-column: 3;
     display: flex;
     align-items: center;
     justify-content: flex-end;
     height: calc(var(--text-size) * var(--text-height));
-    transition: opacity 0.2s;
     user-select: none;
   }
 
-  /* Only the text is there until the user points at it. */
-  article:not(:hover, :has(:focus-visible, :global([aria-expanded="true"]))) .buttons {
+  .buttons > :global(*) {
+    transition: opacity 0.2s;
+  }
+
+  /* Only the text and its sound are there until the user points at it. */
+  article:not(:hover, :has(:focus-visible, :global([aria-expanded="true"]))) .buttons > :global(:not(.play)) {
     opacity: 0;
   }
 
@@ -285,9 +295,17 @@
   }
 
   :global(.vertical) .buttons {
+    flex-wrap: wrap;
+    align-content: start;
+    align-self: center;
     justify-content: center;
-    width: auto;
+    width: 5rem;
     height: auto;
     writing-mode: horizontal-tb;
+  }
+
+  /* The other buttons are in the next row. */
+  :global(.vertical) .play {
+    margin-inline: 1.25rem;
   }
 </style>

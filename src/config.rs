@@ -36,6 +36,10 @@ output = "both"
 # subtitles if the game mod supports it. false turns this off.
 pictures = true
 
+# Saves the sound of spoken lines if the game mod supports it. false turns this
+# off.
+sound = true
+
 # The category for text that you grab, for example the name of a game. "" leaves
 # it without one.
 category = ""
@@ -67,8 +71,10 @@ pub struct Config {
     pub language: Language,
     #[serde(default)]
     pub output: Output,
-    #[serde(default = "default_pictures")]
+    #[serde(default = "turned_on")]
     pub pictures: bool,
+    #[serde(default = "turned_on")]
+    pub sound: bool,
     #[serde(default)]
     pub category: String,
     #[serde(default = "default_port")]
@@ -105,7 +111,7 @@ fn default_shortcut() -> Option<Shortcut> {
     })
 }
 
-fn default_pictures() -> bool {
+fn turned_on() -> bool {
     true
 }
 
@@ -317,6 +323,7 @@ mod tests {
             language: Language::Other,
             output: Output::Both,
             pictures: false,
+            sound: false,
             category: "RESIDENT \"EVIL\" 3".to_owned(),
             port: 8000,
             links: Vec::new(),

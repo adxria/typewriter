@@ -27,6 +27,7 @@
   const sessions = $derived(findSessions(app.linesIn(category, ALL)));
 
   const hasPictures = $derived(options.hasPictures && lines.some(({ picture }) => picture));
+  const hasSounds = $derived(lines.some(({ sound }) => sound));
 
   /** The first and last number on the page. */
   let from = $state(0);
@@ -199,6 +200,7 @@
     options.length;
     options.isJoined;
     hasPictures;
+    hasSounds;
     fontFamily();
     // The distance means nothing in the other direction.
     if (options.isVertical !== wasVertical && place) place.offset = 0;
@@ -315,7 +317,7 @@
   bind:this={view}
   bind:clientWidth={width}
   bind:clientHeight={height}
-  class={{ vertical: options.isVertical, joined: options.isJoined, pictures: hasPictures }}
+  class={{ vertical: options.isVertical, joined: options.isJoined, pictures: hasPictures, sounds: hasSounds }}
   tabindex="0"
   aria-label={nameOf(category)}
   onscroll={look}

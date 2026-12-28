@@ -17,6 +17,7 @@ Content-Type: application/json
 | `tab`     | no     | The id of the tab that the text belongs to, see below.              |
 | `game`    | no     | The name of the game, which is its category on the page.            |
 | `process` | no     | The process id of the game, for a picture with the text, see below. |
+| `sound`   | no     | `true` also saves the sound of the game, see below.                 |
 
 The body must be JSON in UTF-8, up to 256 KB. The number 7373 can be changed in
 the settings of typewriter, so let the user change it in your mod too.
@@ -94,6 +95,44 @@ moment when the game shows it.
   scene, such as subtitles, and not with notes or items.
 - typewriter 0.2 and earlier do not know `process` and refuse the whole text with
   400. Tell your users that they need version 0.3 or later.
+
+## Sound
+
+typewriter can also save what the game plays while it shows a line, so that the user
+can listen to it again. Add `sound` to the text, together with `process`:
+
+```json
+{"text": "助けて！", "tab": "subtitle", "game": "RESIDENT EVIL 3", "process": 12345, "sound": true}
+```
+
+Only your mod knows when the line is over. Say it with the `id` from the answer:
+
+```
+PUT http://127.0.0.1:7373/api/lines/42/sound
+Content-Type: application/json
+
+"ended"
+```
+
+| Body          | When to send it                                       |
+| ------------- | ----------------------------------------------------- |
+| `"paused"`    | The user has paused the game in the middle of a line. |
+| `"continued"` | The game goes on after the pause.                     |
+| `"ended"`     | The line is gone, or the next one has replaced it.    |
+
+The answer is 204, or 400 if the body is something else.
+
+- Send each of them at the moment when it happens. typewriter cuts the sound itself. It
+  knows that games play a sound slightly after they show the text, and it leaves out
+  pauses.
+- Without `"ended"`, the sound is saved after a minute, or when the game is closed.
+- Several lines can be on the screen at the same time.
+- typewriter records only the sound of that process and the programs that it has
+  started. The music of the game is part of it.
+- A line needs roughly 12 KB per second. Ask for sound only with spoken lines.
+- The answer to the text does not say whether there will be sound. The user may have
+  turned it off, and silent lines have none. Send the rest anyway.
+- typewriter 0.2 and earlier do not know `sound` either.
 
 ## Tips
 

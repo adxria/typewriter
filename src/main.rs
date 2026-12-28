@@ -19,6 +19,7 @@ use typewriter::{
     config::{self, Config, Output, Paths},
     history::{History, NewLine, Source},
     photographer::{Photographer, Subject},
+    recorder::{News, Recorder},
     server::{Event, Page},
     shortcut::Shortcut,
 };
@@ -48,8 +49,11 @@ use tray::{Command, Tray, WM_TRAY};
 /// Posted to the window with an [`Event`] when the page wants something.
 const WM_PAGE: u32 = WM_APP + 3;
 
-/// Posted to the window with an [`Error`] when there is no picture.
-const WM_NO_PICTURE: u32 = WM_APP + 5;
+/// Posted to the window with a [`Problem`] when something fails in the background.
+const WM_PROBLEM: u32 = WM_APP + 5;
+
+/// What does not work, and why.
+type Problem = (&'static str, Error);
 
 struct App {
     window: HWND,
@@ -58,6 +62,7 @@ struct App {
     hotkey: Hotkey,
     reader: Reader,
     photographer: Photographer,
+    recorder: Recorder,
     history: Arc<History>,
     config: RefCell<Config>,
     /// The page, or why there is none.
@@ -114,7 +119,11 @@ fn run() -> Result<()> {
             hotkey: Hotkey::start(target, config.shortcut.clone())?,
             reader: Reader::start(paths.screen_ai.clone(), target),
             photographer: Photographer::start(history.clone(), move |error| {
-                target.post::<Error>(WM_NO_PICTURE, error);
+                target.post::<Problem>(WM_PROBLEM, ("Could not take a picture", error));
+            }),
+            recorder: Recorder::start(history.clone(), move |error| {
+                let title = "Could not record the sound of the game";
+                target.post::<Problem>(WM_PROBLEM, (title, error));
             }),
             history,
             config: RefCell::new(config),
@@ -202,10 +211,17 @@ impl App {
                             .take(line, Subject::Program(process, time));
                     }
                 }
+                // Lines that have started before the sound was turned off still
+                // need their end.
+                Event::Sound(time, news) => {
+                    if self.config.borrow().sound || matches!(news, News::Changed(..)) {
+                        self.recorder.tell(time, news);
+                    }
+                }
             },
-            WM_NO_PICTURE => {
-                let error = unsafe { post::take::<Error>(lparam) };
-                self.complain("Could not take a picture", &error);
+            WM_PROBLEM => {
+                let (title, error) = unsafe { post::take::<Problem>(lparam) };
+                self.complain(title, &error);
             }
             WM_TRAY => match lparam.0 as u32 {
                 WM_LBUTTONDBLCLK => self.is_double_click.set(true),

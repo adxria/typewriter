@@ -18,6 +18,7 @@ use windows::Win32::System::Threading::{
 use crate::{
     camera::{Camera, shrink, to_jpeg, window_of},
     history::{History, Line},
+    media::Kind,
 };
 
 /// Mods send a text just before the game draws it.
@@ -90,7 +91,7 @@ fn work(queue: &Receiver<(Line, Subject)>, history: &History, complain: impl Fn(
         };
         let result = picture
             .and_then(|picture| to_jpeg(&shrink(picture, HEIGHT)))
-            .and_then(|jpeg| history.add_picture(&line, &jpeg));
+            .and_then(|jpeg| history.add_file(Kind::Picture, &line, &jpeg));
         if let Err(error) = result {
             // The graphics card may have been reset.
             camera = None;

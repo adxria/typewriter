@@ -333,10 +333,6 @@
   }
 
   .setting {
-    display: flex;
-    gap: 1rem 3rem;
-    align-items: center;
-    justify-content: space-between;
     padding: 1.4rem 0;
   }
 
@@ -400,12 +396,5 @@
 
   section > .problem {
     margin-bottom: 1rem;
-  }
-
-  @media (max-width: 48rem) {
-    .setting {
-      flex-direction: column;
-      align-items: flex-start;
-    }
   }
 </style>
