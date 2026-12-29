@@ -153,15 +153,20 @@
     justify-content: center;
     /* Much more than between two rows, so that every text stands by itself. */
     padding-block: calc(var(--text-size) * 1.1);
-    /* The page only fades and never moves anything, so this also suits people who
-       turned animations off in Windows. */
-    transition: opacity 0.25s ease-out;
   }
 
-  /* With the pointer outside the page, the user may be scrolling with the keys. */
-  :global(html:hover) .dimmed {
+  /* The page only fades and never moves anything, so this also suits people who
+     turned animations off in Windows. */
+  .text,
+  .buttons {
+    transition: opacity 0.18s ease-out;
+  }
+
+  /* With the pointer outside the page, the user may be scrolling with the keys.
+     Pictures stay bright, to find a scene again. */
+  :global(html:hover) .dimmed :is(.text, .buttons) {
     opacity: 0.42;
-    transition-duration: 0.5s;
+    transition-duration: 0.35s;
   }
 
   .buttons {
