@@ -1,6 +1,6 @@
 [package]
 name = "typewriter"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 description = "Grab text from any game window and read it in your browser"
 license = "MIT"
