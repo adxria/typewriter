@@ -27,8 +27,10 @@
     if (app.mod !== null) return `Mod for ${app.mod}`;
     return category === null ? "" : nameOf(category);
   });
-  /** The other pages have no tools and no keys. */
+  /** The other pages have no keys, and only the tool that closes them. */
   const isForReading = $derived(!app.isInSettings && app.mod === null);
+  /** The game of the texts or of the mod that is shown. */
+  const game = $derived(app.mod ?? category);
   const tabs = $derived(category === null ? [] : app.tabs(category));
 
   const hasTabs = $derived(tabs.length > 0 && !app.isSearching);
@@ -110,17 +112,26 @@
       <label><input type="checkbox" bind:checked={isEverywhere} /> All categories</label>
     {/if}
     <button class="icon" onclick={closeSearch} title="Close the search"><Icon name="close" /></button>
-  {:else if isForReading}
+  {:else}
     {#if category !== null && hasTabs}<TabBar {category} {tabs} />{/if}
-    <div class="tools">
+    <!-- The button that opened a page stays in its place and closes it. -->
+    <div class={["tools", { away: !isForReading }]}>
       <button class="icon" onclick={openSearch} title="Search (/)"><Icon name="search" /></button>
-      {#if category !== null && app.mods[category]}
-        <a class="icon" href={modAddressOf(category)} title="Mod for this game"><Icon name="mod" /></a>
+      {#if game !== null && app.mods[game]}
+        {#if app.mod === null}
+          <a class="icon" href={modAddressOf(game)} title="Mod for this game"><Icon name="mod" /></a>
+        {:else}
+          <a class="icon stays" href={addressOf(game)} title="Close"><Icon name="close" /></a>
+        {/if}
       {/if}
       <button class="icon" onclick={() => (isTextOpen = !isTextOpen)} aria-expanded={isTextOpen} title="Text options">
         <Icon name="text" />
       </button>
-      <button class="icon" onclick={() => app.openSettings()} title="Settings"><Icon name="settings" /></button>
+      {#if app.isInSettings}
+        <button class="icon stays" onclick={() => app.closeSettings()} title="Close"><Icon name="close" /></button>
+      {:else}
+        <button class="icon" onclick={() => app.openSettings()} title="Settings"><Icon name="settings" /></button>
+      {/if}
     </div>
   {/if}
 </header>
@@ -255,6 +266,11 @@
   .tools {
     display: flex;
     margin-left: auto;
+  }
+
+  /* Hidden buttons still take their space, so the others do not move. */
+  .away > :not(.stays) {
+    visibility: hidden;
   }
 
   input[type="search"] {
