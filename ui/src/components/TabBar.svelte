@@ -5,28 +5,52 @@
 
   const unread = $derived(new Set(app.unread(category).map(tabOf)));
 
-  /** With many tabs in a narrow window, the current one must not be hidden. */
-  const reveal = (button: HTMLElement) => button.scrollIntoView({ block: "nearest", inline: "center" });
+  /** With many tabs in a narrow window, the current one must not be hidden.
+   * The row may still get its width, so this is done again when it changes. */
+  function reveal(button: HTMLElement) {
+    const observer = new ResizeObserver(() => button.scrollIntoView({ block: "nearest", inline: "center" }));
+    observer.observe(button.parentElement!);
+    return () => observer.disconnect();
+  }
 </script>
 
-<nav aria-label="Tabs" title="A and D switch between the tabs">
-  {#each tabs as { id, name, isOld } (id)}
-    <button aria-current={id === app.tab ? "true" : undefined} onclick={() => app.showTab(category, id)} {@attach id === app.tab && reveal}>
-      {name}{#if isOld}{" "}<small>old</small>{/if}
-      {#if id !== ALL && unread.has(id)}<span class="dot" role="img" aria-label="New text"></span>{/if}
-    </button>
-  {/each}
+<!-- The keys are shown on both sides, as in a game, so that they can be found. -->
+{#snippet key(letter: string, step: number, label: string)}
+  <button class="key" onclick={() => app.turnTab(step)} title="{label} ({letter})" aria-label={label} aria-keyshortcuts={letter}>
+    <kbd>{letter}</kbd>
+  </button>
+{/snippet}
+
+<nav aria-label="Tabs">
+  {@render key("A", -1, "Previous tab")}
+  <div class="list">
+    {#each tabs as { id, name, isOld } (id)}
+      <button aria-current={id === app.tab ? "true" : undefined} onclick={() => app.showTab(category, id)} {@attach id === app.tab && reveal}>
+        {name}{#if isOld}{" "}<small>old</small>{/if}
+        {#if id !== ALL && unread.has(id)}<span class="dot" role="img" aria-label="New text"></span>{/if}
+      </button>
+    {/each}
+  </div>
+  {@render key("D", 1, "Next tab")}
 </nav>
 
 <style>
   nav {
     display: flex;
+    gap: 0.5rem;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    user-select: none;
+  }
+
+  /* Only the tabs scroll, so that both keys stay in sight. */
+  .list {
+    display: flex;
     gap: 0.25rem;
-    justify-content: safe center;
     min-width: 0;
     overflow: auto hidden;
     scrollbar-width: none;
-    user-select: none;
   }
 
   button {
@@ -47,8 +71,34 @@
     color: #fff;
   }
 
-  button:focus-visible {
+  .list button:focus-visible {
     outline-offset: -2px;
+  }
+
+  /* The button is larger than the key in it, so that it is easy to hit. */
+  .key {
+    padding: 0.4rem 0.25rem;
+    color: var(--muted);
+  }
+
+  kbd {
+    display: block;
+    width: 1.375rem;
+    border: 1px solid var(--muted);
+    border-radius: 0.25rem;
+    font: 600 0.75rem/1.25rem "Segoe UI", system-ui, sans-serif;
+    text-align: center;
+  }
+
+  .key:hover kbd {
+    border-color: var(--ink);
+  }
+
+  /* A phone has no keys to press, and the tabs need the space. */
+  @media (max-width: 40rem), (pointer: coarse) {
+    .key {
+      display: none;
+    }
   }
 
   small {
