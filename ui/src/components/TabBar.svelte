@@ -84,14 +84,10 @@
   kbd {
     display: block;
     width: 1.375rem;
-    border: 1px solid var(--muted);
+    border: 1px solid;
     border-radius: 0.25rem;
     font: 600 0.75rem/1.25rem "Segoe UI", system-ui, sans-serif;
     text-align: center;
-  }
-
-  .key:hover kbd {
-    border-color: var(--ink);
   }
 
   /* A phone has no keys to press, and the tabs need the space. */

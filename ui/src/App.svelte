@@ -44,14 +44,12 @@
     title;
     width;
     if (!hasTabs) return;
-    const list = header.querySelector("nav .list")!;
     const name = header.querySelector(".back span")!;
     const size = (element: Element) => element.getBoundingClientRect().width;
     // All of this is the same in both layouts, so they cannot alternate.
     const start = size(header.querySelector(".start")!) - name.clientWidth + name.scrollWidth;
-    // The keys beside the tabs need space too.
-    const keys = [...header.querySelectorAll("nav .key")].reduce((sum, key) => sum + size(key), 0);
-    const tabsWidth = keys + list.lastElementChild!.getBoundingClientRect().right - list.firstElementChild!.getBoundingClientRect().left;
+    // The tabs and the keys beside them, with the tabs that are scrolled out of sight.
+    const tabsWidth = [...header.querySelector("nav")!.children].reduce((sum, part) => sum + part.scrollWidth, 0);
     isStacked = start + tabsWidth + size(header.querySelector(".tools")!) + SPACE > width;
   });
 
