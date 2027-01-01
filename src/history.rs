@@ -529,15 +529,29 @@ mod tests {
             history.add_file(Kind::Picture, &line, b"jpeg").unwrap();
         }
         let second = Kind::Picture.name_of(&history.lock().lines[1]);
-        // A file cannot replace a folder.
-        let stuck = folder.path.join("media").join("deleted").join(second);
+        let media = folder.path.join("media");
+        // Nobody else can use the file while this is open.
+        #[cfg(windows)]
+        let stuck = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = File::options();
+            let file = options.read(true).share_mode(0).open(media.join(second));
+            file.unwrap()
+        };
+        // Open files can be moved here, but a file cannot replace a folder.
+        #[cfg(not(windows))]
+        let stuck = media.join("deleted").join(second);
+        #[cfg(not(windows))]
         fs::create_dir_all(&stuck).unwrap();
         assert!(history.delete(&[1, 2]).is_err());
         assert!(history.delete_files(Kind::Picture, &[1, 2]).is_err());
         assert_eq!(history.lock().lines.len(), 2);
         assert!(history.file(Kind::Picture, 1).is_some());
 
-        fs::remove_dir(&stuck).unwrap();
+        #[cfg(windows)]
+        drop(stuck);
+        #[cfg(not(windows))]
+        fs::remove_dir(stuck).unwrap();
         history.delete(&[1, 2]).unwrap();
         assert!(history.lock().lines.is_empty());
     }
