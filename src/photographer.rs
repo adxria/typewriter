@@ -9,16 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Error, Result};
+use anyhow::{Error, Result};
 use image::{DynamicImage, RgbImage, RgbaImage};
-use windows::Win32::System::Threading::{
-    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-};
 
 use crate::{
-    camera::{Camera, shrink, to_jpeg, window_of},
     history::{History, Line},
     media::Kind,
+    picture::{shrink, to_jpeg},
+    platform::{self, camera::Camera},
 };
 
 /// Mods send a text just before the game draws it.
@@ -26,8 +24,6 @@ const DELAY: Duration = Duration::from_millis(200);
 
 /// After this, the game may already show something else.
 const TOO_LATE: Duration = Duration::from_secs(1);
-
-const FRAME_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The connection to the graphics card needs memory, so it is closed after a
 /// while without pictures.
@@ -53,8 +49,7 @@ impl Photographer {
     pub fn start(history: Arc<History>, complain: impl Fn(Error) + Send + 'static) -> Self {
         let (jobs, queue) = mpsc::channel();
         thread::spawn(move || {
-            // Pictures also work with the normal priority.
-            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+            platform::lower_priority();
             work(&queue, &history, complain);
         });
         Self { jobs }
@@ -106,14 +101,9 @@ fn work(queue: &Receiver<(Line, Subject)>, history: &History, complain: impl Fn(
 }
 
 fn photograph(camera: &mut Option<Camera>, process: u32) -> Result<RgbImage> {
-    let window = window_of(process).context("the game has no window")?;
     let camera = match camera {
         Some(camera) => camera,
         None => camera.insert(Camera::new()?),
     };
-    let recording = camera.record(window)?;
-    let frame = recording
-        .next(FRAME_TIMEOUT)?
-        .context("the window of the game shows nothing")?;
-    camera.develop(&frame)
+    camera.photograph(process)
 }

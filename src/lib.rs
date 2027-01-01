@@ -1,11 +1,12 @@
-mod aac;
-pub mod camera;
+pub mod app;
 pub mod config;
 pub mod history;
-mod loopback;
 pub mod media;
 pub mod ocr;
 pub mod photographer;
+pub mod picture;
+pub mod platform;
+mod reader;
 pub mod recorder;
 pub mod server;
 pub mod shortcut;

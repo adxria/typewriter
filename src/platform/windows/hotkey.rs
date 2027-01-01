@@ -16,7 +16,6 @@ use std::{
 };
 
 use anyhow::Result;
-use typewriter::shortcut::{MOUSE_4, MOUSE_5, MOUSE_MIDDLE, Shortcut, is_main_key};
 use windows::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
     System::{
@@ -41,10 +40,11 @@ use windows::Win32::{
     },
 };
 
-use crate::post::{self, Target};
-
-/// Posted to the window when the shortcut is pressed.
-pub const WM_SHORTCUT: u32 = WM_APP + 4;
+use super::post::{self, Target, WM_EVENT};
+use crate::{
+    app::Event,
+    shortcut::{MOUSE_4, MOUSE_5, MOUSE_MIDDLE, Shortcut, is_main_key},
+};
 
 /// Posted to the thread with a [`Task`].
 const WM_TASK: u32 = WM_APP;
@@ -122,7 +122,9 @@ fn listen() {
                     let task = post::take::<Task>(message.lParam);
                     with_listener(|listener| listener.handle(task));
                 }
-                WM_HOTKEY => with_listener(|listener| listener.window.post(WM_SHORTCUT, ())),
+                WM_HOTKEY => {
+                    with_listener(|listener| listener.window.post(WM_EVENT, Event::Shortcut))
+                }
                 _ => {}
             }
         }
@@ -191,7 +193,7 @@ impl Listener {
             if self.recording.is_some() {
                 self.record(key);
             } else {
-                self.window.post(WM_SHORTCUT, ());
+                self.window.post(WM_EVENT, Event::Shortcut);
             }
         }
         is_ours

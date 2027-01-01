@@ -1,41 +1,15 @@
 //! Finds the covers of installed games, which Steam keeps on this computer.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
-use windows::{
-    Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW},
-    core::w,
-};
+use crate::platform::steam_folder;
 
 /// Steam has used both names.
 const COVER_NAMES: [&str; 2] = ["library_600x900.jpg", "library_capsule.jpg"];
 
 /// Returns the cover as a JPEG picture.
 pub fn cover(game: &str) -> Option<Vec<u8>> {
-    cover_in(&folder()?, game)
-}
-
-fn folder() -> Option<PathBuf> {
-    let mut path = [0; 1024];
-    let mut size = size_of_val(&path) as u32;
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Valve\\Steam"),
-            w!("SteamPath"),
-            RRF_RT_REG_SZ,
-            None,
-            Some((&raw mut path).cast()),
-            Some(&mut size),
-        )
-    };
-    let length = path.iter().position(|&c| c == 0)?;
-    result
-        .is_ok()
-        .then(|| String::from_utf16_lossy(&path[..length]).into())
+    cover_in(&steam_folder()?, game)
 }
 
 fn cover_in(steam: &Path, game: &str) -> Option<Vec<u8>> {

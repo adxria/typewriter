@@ -194,7 +194,7 @@ fn frames_in(time: Duration) -> usize {
     (time.as_secs_f64() * f64::from(RATE)).round() as usize
 }
 
-fn duration_of(frames: usize) -> Duration {
+pub fn duration_of(frames: usize) -> Duration {
     Duration::from_secs_f64(frames as f64 / f64::from(RATE))
 }
 

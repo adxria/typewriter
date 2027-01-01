@@ -4,10 +4,13 @@
 
   const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
+  /** The category for grabbed text, if it goes to the page. */
+  const grabbed = $derived(app.canGrab && app.settings.output !== "clipboard" ? app.settings.category : null);
+
   const cards = $derived.by(() => {
     const names = new Set([...app.categories.keys(), ...Object.keys(app.mods)]);
     // This one may not have any text yet.
-    if (app.settings.output !== "clipboard" && app.lines.length) names.add(app.settings.category);
+    if (grabbed !== null && app.lines.length) names.add(grabbed);
     return [...names]
       .map((category) => {
         const lines = app.categories.get(category) ?? [];
@@ -23,6 +26,7 @@
 
   const emptyText = $derived.by(() => {
     const { shortcut, output } = app.settings;
+    if (!app.canGrab) return "Text appears here when you play a game with a mod for typewriter.";
     if (output === "clipboard") return "Grabbed text goes to the clipboard only. You can change that in the settings.";
     if (shortcut === NO_SHORTCUT) return "The shortcut is turned off in the settings.";
     return `Press ${shortcut} in a game and drag a box over some text. It appears here.`;
@@ -52,7 +56,7 @@
             {#if unread}<span class="new">{unread} new</span>{/if}
           </span>
           {#if last}<span class="facts">{day.format(last)}</span>{/if}
-          {#if app.settings.output !== "clipboard" && app.settings.category === category}
+          {#if category === grabbed}
             <span class="facts">Grabbed text goes here</span>
           {/if}
         </a>

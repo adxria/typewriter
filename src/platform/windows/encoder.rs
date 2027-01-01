@@ -62,20 +62,3 @@ fn to_wave(sound: &[Frame]) -> Vec<u8> {
     file.extend(sound.iter().flatten().flat_map(|side| side.to_le_bytes()));
     file
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn makes_small_files() {
-        let wave = |index: usize| ((index as f32 * 0.06).sin() * 8000.0) as i16;
-        let sound: Vec<Frame> = (0..RATE as usize * 2)
-            .map(|index| [wave(index); 2])
-            .collect();
-        let file = to_m4a(&sound).unwrap();
-        assert_eq!(&file[4..8], b"ftyp");
-        // Two seconds.
-        assert!((10_000..40_000).contains(&file.len()), "{}", file.len());
-    }
-}

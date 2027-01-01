@@ -3,8 +3,6 @@
 use std::cell::Cell;
 
 use anyhow::Result;
-use image::RgbaImage;
-use typewriter::shortcut::UNASSIGNED_KEY;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -32,7 +30,8 @@ use windows::{
     core::{PCWSTR, w},
 };
 
-use crate::canvas::{Canvas, Desktop};
+use super::canvas::{Canvas, Desktop};
+use crate::{platform::Grab, shortcut::UNASSIGNED_KEY};
 
 const CLASS_NAME: PCWSTR = w!("typewriter-overlay");
 
@@ -71,13 +70,6 @@ pub fn register() {
         };
         RegisterClassW(&class);
     }
-}
-
-/// What the user has selected.
-pub struct Grab {
-    pub picture: RgbaImage,
-    /// The whole game around it.
-    pub scene: Option<RgbaImage>,
 }
 
 /// Freezes the screen and waits until the user has dragged a box or cancelled.

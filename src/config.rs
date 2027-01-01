@@ -13,6 +13,7 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, ser::to_document
 
 use crate::{
     ocr::Language,
+    platform::{self, Folders},
     shortcut::{self, Shortcut},
 };
 
@@ -150,16 +151,20 @@ pub struct Paths {
 impl Paths {
     pub fn find() -> Result<Self> {
         let portable = env::current_exe()?.with_file_name("data");
-        let data = if portable.is_dir() {
-            portable
+        let Folders { config, data } = if portable.is_dir() {
+            Folders {
+                config: portable.clone(),
+                data: portable,
+            }
         } else {
-            PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?)
-                .join("typewriter")
+            platform::folders()?
         };
-        fs::create_dir_all(&data)
-            .with_context(|| format!("could not create {}", data.display()))?;
+        for folder in [&config, &data] {
+            fs::create_dir_all(folder)
+                .with_context(|| format!("could not create {}", folder.display()))?;
+        }
         Ok(Self {
-            config: data.join("config.toml"),
+            config: config.join("config.toml"),
             history: data.join("history.jsonl"),
             screen_ai: data.join("screen-ai"),
         })

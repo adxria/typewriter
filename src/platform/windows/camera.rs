@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use image::{ExtendedColorType, RgbImage, codecs::jpeg::JpegEncoder, imageops};
+use image::RgbImage;
 use windows::{
     Foundation::TypedEventHandler,
     Graphics::{
@@ -54,7 +54,7 @@ const FRAMES: i32 = 3;
 /// A busy game can keep the graphics card from copying for a while.
 const COPY_TIMEOUT: Duration = Duration::from_secs(3);
 
-const JPEG_QUALITY: u8 = 80;
+const FRAME_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The connection to the graphics card. It belongs to one thread.
 pub struct Camera {
@@ -99,6 +99,16 @@ impl Camera {
             context,
             shared,
         })
+    }
+
+    /// Takes a picture of the largest window of the program with this number.
+    pub fn photograph(&self, process: u32) -> Result<RgbImage> {
+        let window = window_of(process).context("the game has no window")?;
+        let recording = self.record(window)?;
+        let frame = recording
+            .next(FRAME_TIMEOUT)?
+            .context("the window of the game shows nothing")?;
+        self.develop(&frame)
     }
 
     pub fn record(&self, window: HWND) -> Result<Recording> {
@@ -213,26 +223,6 @@ impl Drop for Recording {
     }
 }
 
-/// Makes a picture at most `height` high.
-pub fn shrink(picture: RgbImage, height: u32) -> RgbImage {
-    if picture.height() <= height {
-        return picture;
-    }
-    let width = (picture.width() * height / picture.height()).max(1);
-    imageops::thumbnail(&picture, width, height)
-}
-
-pub fn to_jpeg(picture: &RgbImage) -> Result<Vec<u8>> {
-    let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY).encode(
-        picture,
-        picture.width(),
-        picture.height(),
-        ExtendedColorType::Rgb8,
-    )?;
-    Ok(jpeg)
-}
-
 /// The largest visible window of a program.
 pub fn window_of(process: u32) -> Option<HWND> {
     struct Search {
@@ -264,23 +254,4 @@ pub fn window_of(process: u32) -> Option<HWND> {
     };
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
     search.best.map(|(window, _)| window)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shrinks_only_large_pictures() {
-        let size = |width, height| shrink(RgbImage::new(width, height), 720).dimensions();
-        assert_eq!(size(1920, 1080), (1280, 720));
-        assert_eq!(size(3440, 1440), (1720, 720));
-        assert_eq!(size(800, 600), (800, 600));
-    }
-
-    #[test]
-    fn makes_jpeg_files() {
-        let jpeg = to_jpeg(&RgbImage::new(16, 9)).unwrap();
-        assert!(jpeg.starts_with(&[0xff, 0xd8]));
-    }
 }

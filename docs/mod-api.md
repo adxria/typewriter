@@ -89,6 +89,11 @@ mod does not send the picture itself: typewriter takes it from the largest windo
 that process, about 0.2 seconds after the text has arrived. So send the text at the
 moment when the game shows it.
 
+This also works on Linux for a Windows game that runs with Proton or Wine. The number
+from `GetCurrentProcessId` only has a meaning inside of Wine, so typewriter uses the
+program that has sent the request instead. That means that the mod must run inside of
+the game there. Programs for Linux send the normal process id of the game.
+
 - The answer does not wait for the picture. The text is saved even if there is no
   picture, for example because the user has turned pictures off.
 - Each picture needs roughly 0.1 MB. Ask for one only with texts that belong to a
@@ -158,3 +163,5 @@ Then run this in the same folder:
 ```
 curl.exe http://127.0.0.1:7373/api/lines --data-binary "@text.json"
 ```
+
+On Linux, the program is called `curl`.

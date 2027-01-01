@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=typewriter
+Comment=Read the text of games in your browser
+Exec=typewriter
+Icon=typewriter
+Terminal=false
+Categories=Education;Languages;

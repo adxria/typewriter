@@ -135,6 +135,8 @@ class App {
   isSearching = $state(false);
   /** A problem with the connection. */
   notice = $state("");
+  /** Whether the app can grab text from the screen on this system. */
+  canGrab = $state(true);
   /** A mistake in the settings file. */
   mistake = $state("");
   message = $state.raw<Message | null>(null);
@@ -195,7 +197,10 @@ class App {
     const events = new EventSource("/api/events");
     this.#events = events;
     // The settings may be different after the app was started again.
-    events.onopen = () => this.loadSettings();
+    events.onopen = () => {
+      this.loadSettings();
+      this.#loadFeatures();
+    };
     events.onmessage = ({ data }) => {
       this.notice = "";
       this.#receive(JSON.parse(data));
@@ -272,7 +277,10 @@ class App {
     // Small mods do not send a list. Then there are no old tabs.
     for (const id of [...used].sort()) tabs.push({ id, name: names.get(id) ?? id, isOld: listed.length > 0 });
     if (!tabs.length) return [];
-    return [{ id: ALL, name: "All", isOld: false }, ...tabs, { id: OCR, name: "OCR", isOld: false }];
+    const all = [{ id: ALL, name: "All", isOld: false }, ...tabs];
+    // It may have text from another computer, or from a mod without tabs.
+    const hasOther = this.canGrab || this.linesIn(category, OCR).length > 0;
+    return hasOther ? [...all, { id: OCR, name: "OCR", isOld: false }] : all;
   }
 
   /** Tabs that the mod no longer lists, but that still have text. */
@@ -465,6 +473,11 @@ class App {
 
   closeSettings() {
     this.#go(this.#before);
+  }
+
+  async #loadFeatures() {
+    const response = await fetch("/api/features").catch(() => null);
+    if (response?.ok) this.canGrab = (await response.json()).grab;
   }
 
   /** Returns what went wrong, or null. */

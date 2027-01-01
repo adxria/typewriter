@@ -433,8 +433,6 @@ pub fn replace(path: &Path, content: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::windows::fs::OpenOptionsExt;
-
     use super::*;
     use crate::test_folder::TestFolder;
 
@@ -531,18 +529,15 @@ mod tests {
             history.add_file(Kind::Picture, &line, b"jpeg").unwrap();
         }
         let second = Kind::Picture.name_of(&history.lock().lines[1]);
-        // Nobody else can use the file while this is open.
-        let stuck = File::options()
-            .read(true)
-            .share_mode(0)
-            .open(folder.path.join("media").join(second))
-            .unwrap();
+        // A file cannot replace a folder.
+        let stuck = folder.path.join("media").join("deleted").join(second);
+        fs::create_dir_all(&stuck).unwrap();
         assert!(history.delete(&[1, 2]).is_err());
         assert!(history.delete_files(Kind::Picture, &[1, 2]).is_err());
         assert_eq!(history.lock().lines.len(), 2);
         assert!(history.file(Kind::Picture, 1).is_some());
 
-        drop(stuck);
+        fs::remove_dir(&stuck).unwrap();
         history.delete(&[1, 2]).unwrap();
         assert!(history.lock().lines.is_empty());
     }

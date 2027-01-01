@@ -14,15 +14,11 @@ use std::{
 
 use anyhow::{Context, Error, Result};
 use serde::Deserialize;
-use windows::Win32::System::Threading::{
-    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-};
 
 use crate::{
-    aac::to_m4a,
     history::{History, Line},
-    loopback,
     media::Kind,
+    platform::{self, encoder::to_m4a, sound},
     soundtrack::{Frame, LOOKAHEAD, Packet, Soundtrack, Take},
 };
 
@@ -65,9 +61,9 @@ impl Recorder {
     pub fn start(history: Arc<History>, complain: impl Fn(Error) + Send + 'static) -> Self {
         let (news, queue) = mpsc::channel();
         thread::spawn(move || {
-            // The game comes first. Sound also works with the normal priority.
-            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
-            loopback::prepare_thread();
+            // The game comes first.
+            platform::lower_priority();
+            sound::prepare_thread();
             work(&queue, &history, complain);
         });
         Self { news }
@@ -131,8 +127,8 @@ fn work(queue: &Receiver<(Instant, News)>, history: &History, complain: impl Fn(
                 finished.extend(session.take().map(Session::close).unwrap_or_default());
             }
         }
-        for (line, sound) in finished {
-            let saved = to_m4a(&sound)
+        for (line, frames) in finished {
+            let saved = to_m4a(&frames)
                 .context("could not compress the sound")
                 .and_then(|file| history.add_file(Kind::Sound, &line, &file));
             has_failed &= saved.is_err();
@@ -151,7 +147,7 @@ impl Session {
     fn open(process: u32) -> Self {
         Self {
             process,
-            packets: loopback::listen(process),
+            packets: sound::listen(process),
             track: Soundtrack::default(),
             waiting: VecDeque::new(),
             takes: Vec::new(),

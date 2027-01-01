@@ -16,7 +16,12 @@ It was made for learning Japanese with games. Japanese text gets extra care:
 furigana is left out and typical recognition mistakes are fixed. Other languages
 work too.
 
-## Install
+| What works                                | Windows | Linux   |
+| ----------------------------------------- | ------- | ------- |
+| Text, pictures and sound from game mods   | yes     | yes     |
+| Grabbing text from the screen             | yes     | not yet |
+
+## Install on Windows
 
 You need Windows 10 or 11 (64-bit).
 
@@ -36,6 +41,40 @@ You need Windows 10 or 11 (64-bit).
 To keep everything in one place instead, create a folder named `data` next to
 `typewriter.exe` and put `screen-ai` in there. Settings and saved text are then
 kept in `data` too.
+
+## Install on Linux
+
+You need a 64-bit system with [PipeWire](https://pipewire.org), which most current
+distributions have, and the Opus library (`opus` or `libopus0`).
+
+1. Download `typewriter-linux.tar.gz` from the
+   [latest release](https://github.com/adxria/typewriter/releases/latest) and extract
+   it, or [build typewriter yourself](#build).
+2. Run these in the extracted folder, so that typewriter appears among your programs:
+
+   ```
+   install -D typewriter ~/.local/bin/typewriter
+   install -Dm644 typewriter.desktop ~/.local/share/applications/typewriter.desktop
+   install -Dm644 typewriter.png ~/.local/share/icons/hicolor/64x64/apps/typewriter.png
+   sed -i "s|^Exec=|&$HOME/.local/bin/|" ~/.local/share/applications/typewriter.desktop
+   ```
+
+3. Start typewriter. Its icon appears in the tray. If your desktop has none, start
+   typewriter again to open the page.
+
+Windows games that run with Proton or Wine work with the same mods. The page of each mod
+says how to install it. There are some limits:
+
+- Games that use Wayland directly, for example with `PROTON_ENABLE_WAYLAND`, get no
+  pictures yet.
+- Steam from Flatpak is not supported yet. Its games may send only text.
+- If a game plays several sounds separately, only the first one is saved.
+- If you mute a game in the volume settings of your desktop, its subtitles are saved
+  without sound.
+
+Settings are in `~/.config/typewriter`, and saved text is in
+`~/.local/share/typewriter`. To keep your text from Windows, copy `history.jsonl` and
+the `media` folder from `%LOCALAPPDATA%\typewriter` to the second one.
 
 ## Use
 
@@ -61,7 +100,8 @@ kept in `data` too.
   or both, and to open the settings, such as the shortcut and the language. They
   are on the page too.
 
-The game must run in a window or in borderless mode, not in exclusive fullscreen.
+On Windows, the game must run in a window or in borderless mode, not in exclusive
+fullscreen.
 
 ## Game mods
 
@@ -77,7 +117,13 @@ that website with the text. Other computers and websites cannot open the page.
 ## Build
 
 You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org). The page is
-part of the program, so build it first.
+part of the program, so build it first. On Linux you also need Clang and the files for
+developers of PipeWire and Opus:
+
+| Distribution   | Command                                                              |
+| -------------- | -------------------------------------------------------------------- |
+| Arch           | `sudo pacman -S --needed clang pkgconf libpipewire opus`             |
+| Debian, Ubuntu | `sudo apt install clang pkg-config libpipewire-0.3-dev libopus-dev`  |
 
 ```
 cd ui
@@ -86,6 +132,9 @@ npm run build
 cd ..
 cargo build --release
 ```
+
+Everything that depends on the system is in `src/platform`, with one folder for Windows
+and one for Linux. The rest of the code is the same for both.
 
 ## License
 

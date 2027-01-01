@@ -8,13 +8,11 @@ use std::{
 
 use anyhow::{Result, anyhow, ensure};
 use image::RgbaImage;
-use typewriter::ocr::{self, Language, ScreenAi};
-use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
-use crate::{overlay::Grab, post::Target};
-
-/// Posted to the window with a [`Report`] for every result.
-pub const WM_REPORT: u32 = WM_APP + 1;
+use crate::{
+    ocr::{self, Language, ScreenAi},
+    platform::Grab,
+};
 
 pub type Report = Result<Reading>;
 
@@ -30,12 +28,13 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn start(screen_ai: PathBuf, window: Target) -> Self {
+    /// `tell` is called from the background thread for every result.
+    pub fn start(screen_ai: PathBuf, tell: impl Fn(Report) + Send + 'static) -> Self {
         let (grabs, queue) = mpsc::channel::<(Grab, Language)>();
         thread::spawn(move || {
             let mut engine = load(&screen_ai);
             if let Err(error) = &engine {
-                window.post::<Report>(WM_REPORT, Err(anyhow!("{error:#}")));
+                tell(Err(anyhow!("{error:#}")));
             }
             for (Grab { picture, scene }, language) in queue {
                 let result = match &mut engine {
@@ -44,7 +43,7 @@ impl Reader {
                     }
                     Err(error) => Err(anyhow!("{error:#}")),
                 };
-                window.post::<Report>(WM_REPORT, result);
+                tell(result);
             }
         });
         Self { grabs }

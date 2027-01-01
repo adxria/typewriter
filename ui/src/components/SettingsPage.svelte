@@ -124,104 +124,106 @@
 
 <main>
   <div class="page">
-    <section>
-      <h2>Grabbing text</h2>
+    {#if app.canGrab}
+      <section>
+        <h2>Grabbing text</h2>
 
-      <div class="setting">
-        <div>
-          <h3>Shortcut {@render status("shortcut")}</h3>
-          <p>Freezes the screen so that you can drag a box over some text.</p>
-          {#if warning && !recording}<p class="problem">{warning}</p>{/if}
-          {@render problem("shortcut")}
-        </div>
-        <div class="control">
-          {#if recording}
-            <span class="hint">Press keys or a mouse button…</span>
-          {:else if isOff}
-            <span class="hint">Turned off</span>
-          {:else}
-            <span class="keys">{#each settings.shortcut.split("+") as key}<kbd>{key}</kbd>{/each}</span>
-          {/if}
-          <!-- The keys are only meant for the shortcut while the user is looking at it. -->
-          <button class="button" onclick={() => (recording ? stopRecording() : record())} onblur={stopRecording}>
-            {recording ? "Cancel" : "Change"}
-          </button>
-          {#if !isOff && !recording}
-            <button class="button" onclick={() => change("shortcut", NO_SHORTCUT)}>Turn off</button>
-          {/if}
-        </div>
-      </div>
-
-      <div class="setting">
-        <div>
-          <h3>Send text to {@render status("output")}</h3>
-          <p>Only text on the page is saved. Text from game mods always goes there.</p>
-          {@render problem("output")}
-        </div>
-        <Choice
-          name="output"
-          label="Send text to"
-          options={[
-            ["both", "Both"],
-            ["page", "Page"],
-            ["clipboard", "Clipboard"],
-          ]}
-          value={settings.output}
-          onchange={(output) => change("output", output)}
-        />
-      </div>
-
-      {#if settings.output !== "clipboard"}
         <div class="setting">
           <div>
-            <h3><label for="category">Category</label> {@render status("category")}</h3>
-            <p>Where grabbed text goes on the page. Named after an installed Steam game, it gets the cover of the game.</p>
-            {@render problem("category")}
+            <h3>Shortcut {@render status("shortcut")}</h3>
+            <p>Freezes the screen so that you can drag a box over some text.</p>
+            {#if warning && !recording}<p class="problem">{warning}</p>{/if}
+            {@render problem("shortcut")}
           </div>
           <div class="control">
-            {#if isNaming}
-              <form onsubmit={createCategory}>
-                <!-- svelte-ignore a11y_autofocus -->
-                <input bind:value={newName} placeholder="Name of the game" aria-label="Name" autofocus required />
-                <button class="button main">Create</button>
-                <button type="button" class="icon" title="Cancel" onclick={() => (isNaming = false)}>
-                  <Icon name="close" />
-                </button>
-              </form>
+            {#if recording}
+              <span class="hint">Press keys or a mouse button…</span>
+            {:else if isOff}
+              <span class="hint">Turned off</span>
             {:else}
-              <select
-                id="category"
-                value={JSON.stringify(settings.category)}
-                onchange={(event) => chooseCategory(event.currentTarget)}
-              >
-                {#each [UNCATEGORIZED, ...app.names] as name}
-                  <option value={JSON.stringify(name)}>{nameOf(name)}</option>
-                {/each}
-                <option value="new">New category…</option>
-              </select>
+              <span class="keys">{#each settings.shortcut.split("+") as key}<kbd>{key}</kbd>{/each}</span>
+            {/if}
+            <!-- The keys are only meant for the shortcut while the user is looking at it. -->
+            <button class="button" onclick={() => (recording ? stopRecording() : record())} onblur={stopRecording}>
+              {recording ? "Cancel" : "Change"}
+            </button>
+            {#if !isOff && !recording}
+              <button class="button" onclick={() => change("shortcut", NO_SHORTCUT)}>Turn off</button>
             {/if}
           </div>
         </div>
-      {/if}
 
-      <div class="setting">
-        <div>
-          <h3>Language {@render status("language")}</h3>
-          <p>For Japanese, typical recognition mistakes are fixed and furigana is left out.</p>
-          {@render problem("language")}
+        <div class="setting">
+          <div>
+            <h3>Send text to {@render status("output")}</h3>
+            <p>Only text on the page is saved. Text from game mods always goes there.</p>
+            {@render problem("output")}
+          </div>
+          <Choice
+            name="output"
+            label="Send text to"
+            options={[
+              ["both", "Both"],
+              ["page", "Page"],
+              ["clipboard", "Clipboard"],
+            ]}
+            value={settings.output}
+            onchange={(output) => change("output", output)}
+          />
         </div>
-        <Choice
-          name="language"
-          label="Language"
-          options={[
-            ["ja", "Japanese"],
-            ["other", "Other"],
-          ]}
-          value={settings.language}
-          onchange={(language) => change("language", language)}
-        />
-      </div>
-    </section>
+
+        {#if settings.output !== "clipboard"}
+          <div class="setting">
+            <div>
+              <h3><label for="category">Category</label> {@render status("category")}</h3>
+              <p>Where grabbed text goes on the page. Named after an installed Steam game, it gets the cover of the game.</p>
+              {@render problem("category")}
+            </div>
+            <div class="control">
+              {#if isNaming}
+                <form onsubmit={createCategory}>
+                  <!-- svelte-ignore a11y_autofocus -->
+                  <input bind:value={newName} placeholder="Name of the game" aria-label="Name" autofocus required />
+                  <button class="button main">Create</button>
+                  <button type="button" class="icon" title="Cancel" onclick={() => (isNaming = false)}>
+                    <Icon name="close" />
+                  </button>
+                </form>
+              {:else}
+                <select
+                  id="category"
+                  value={JSON.stringify(settings.category)}
+                  onchange={(event) => chooseCategory(event.currentTarget)}
+                >
+                  {#each [UNCATEGORIZED, ...app.names] as name}
+                    <option value={JSON.stringify(name)}>{nameOf(name)}</option>
+                  {/each}
+                  <option value="new">New category…</option>
+                </select>
+              {/if}
+            </div>
+          </div>
+        {/if}
+
+        <div class="setting">
+          <div>
+            <h3>Language {@render status("language")}</h3>
+            <p>For Japanese, typical recognition mistakes are fixed and furigana is left out.</p>
+            {@render problem("language")}
+          </div>
+          <Choice
+            name="language"
+            label="Language"
+            options={[
+              ["ja", "Japanese"],
+              ["other", "Other"],
+            ]}
+            value={settings.language}
+            onchange={(language) => change("language", language)}
+          />
+        </div>
+      </section>
+    {/if}
 
     <section>
       <h2>Pictures</h2>
@@ -229,8 +231,12 @@
         <div>
           <h3>Save pictures of the game {@render status("pictures")}</h3>
           <p>
-            One with each text that you grab for the page, and with subtitles if the game mod supports it. Pictures that
-            are already saved stay when you turn this off.
+            {#if app.canGrab}
+              One with each text that you grab for the page, and with subtitles if the game mod supports it.
+            {:else}
+              One with each subtitle, if the game mod supports it.
+            {/if}
+            Pictures that are already saved stay when you turn this off.
           </p>
           {@render problem("pictures")}
         </div>

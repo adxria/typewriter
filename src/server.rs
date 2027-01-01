@@ -26,6 +26,7 @@ use crate::{
     config::{self, Config},
     history::{History, Line, NewLine, Source},
     media::Kind,
+    platform,
     recorder::{Moment, News},
     shortcut::Shortcut,
     steam,
@@ -92,6 +93,13 @@ struct Move {
     ids: Vec<u64>,
     game: Option<String>,
     tab: Option<String>,
+}
+
+/// What works on this system.
+#[derive(Serialize)]
+struct Features {
+    /// Whether the user can grab text from the screen.
+    grab: bool,
 }
 
 struct Reply {
@@ -244,6 +252,10 @@ impl Page {
             }
             (Method::Get, _) if let Some((kind, id)) = file => self.file(kind, id),
             (Method::Get, "/api/settings") => Reply::json(200, &Config::load(&self.config)?),
+            (Method::Get, "/api/features") => {
+                let grab = platform::CAN_GRAB;
+                Reply::json(200, &Features { grab })
+            }
             (Method::Post, "/api/shortcut") => match self.record_shortcut() {
                 Some(shortcut) => Reply::json(200, &shortcut),
                 None => Ok(Reply::done()),
@@ -269,7 +281,13 @@ impl Page {
                 let time = Instant::now();
                 let line = self.history.add(new, Source::Mod)?;
                 let reply = Reply::json(201, &line);
-                if let Some(process) = process {
+                // This needs the connection, so it cannot wait until after the
+                // answer.
+                let sender = request.remote_addr().copied();
+                let port = self.address().port();
+                if let Some(process) = process
+                    && let Some(process) = platform::program_of(process, sender, port)
+                {
                     if sound {
                         (self.tell)(Event::Sound(time, News::Started(line.clone(), process)));
                     }
@@ -776,6 +794,14 @@ mod tests {
         assert!(answer.ends_with("for example Alt+Q"), "{answer}");
         assert_eq!(app.config(), saved);
         assert!(app.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn says_what_works() {
+        let (status, answer) = App::start().send("GET /api/features", "", "");
+        assert_eq!(status, 200);
+        let expected = format!(r#"{{"grab":{}}}"#, platform::CAN_GRAB);
+        assert!(answer.ends_with(&expected), "{answer}");
     }
 
     #[test]

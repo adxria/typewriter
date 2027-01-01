@@ -2,8 +2,11 @@
 
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{PostMessageW, PostThreadMessageW},
+    UI::WindowsAndMessaging::{PostMessageW, PostThreadMessageW, WM_APP},
 };
+
+/// Posted to the window with an [`Event`](crate::app::Event).
+pub const WM_EVENT: u32 = WM_APP + 1;
 
 /// Something that handles messages. Any thread may post to it.
 #[derive(Clone, Copy)]

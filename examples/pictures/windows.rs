@@ -1,14 +1,3 @@
-//! Measures what taking pictures of a game costs the game.
-//!
-//! cargo run --release --example pictures -- <window-title> <file-with-frame-times> <folder>
-//!
-//! A mod inside the game writes the time of every frame to the file, as 64-bit
-//! numbers from `QueryPerformanceCounter`. After F8 is pressed in the game, this
-//! takes turns between no pictures, a picture every two seconds and pictures
-//! without a break. One high tone means that it has started, two that it is done,
-//! and a low one that something is wrong. With `trial` as the last argument, it
-//! starts at once, takes less time and does not care about what is in front.
-
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -17,7 +6,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use typewriter::camera::{Camera, shrink, to_jpeg, window_of};
+use typewriter::{
+    picture::{shrink, to_jpeg},
+    platform::camera::{Camera, window_of},
+};
 use windows::{
     Win32::{
         Foundation::{FILETIME, HWND},
@@ -68,7 +60,7 @@ struct Block {
     moments: Vec<i64>,
 }
 
-fn main() -> Result<()> {
+pub fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let title = args.next().context("pass the title of the window first")?;
     let times = PathBuf::from(args.next().context("pass the file second")?);

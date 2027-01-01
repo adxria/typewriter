@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 
 use anyhow::Result;
-use typewriter::config::Output;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, WPARAM},
@@ -24,10 +23,12 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
+use crate::{app::Command, config::Output};
+
 /// Posted to the window when the icon is clicked.
 pub const WM_TRAY: u32 = WM_APP + 2;
 
-const ICON: &[u8] = include_bytes!("../assets/icon.png");
+const ICON: &[u8] = include_bytes!("../../../assets/icon.png");
 const ICON_ID: u32 = 1;
 const OPEN_PAGE: usize = 1;
 const SETTINGS: usize = 2;
@@ -39,14 +40,6 @@ const OUTPUTS: [(Output, PCWSTR); 3] = [
     (Output::Page, w!("Send text to page only")),
     (Output::Clipboard, w!("Send text to clipboard only")),
 ];
-
-#[derive(Clone, Copy)]
-pub enum Command {
-    OpenPage,
-    Output(Output),
-    Settings,
-    Quit,
-}
 
 pub struct Tray {
     window: HWND,
