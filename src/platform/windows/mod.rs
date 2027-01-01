@@ -45,7 +45,7 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-use super::{Desktop, Folders, Grab, Grabber};
+use super::{Desktop, Features, Folders, Grab, Grabber};
 use crate::{
     app::{App, Command, Event},
     config::{Config, Paths},
@@ -54,8 +54,6 @@ use crate::{
 use hotkey::{Hotkey, Task};
 use post::{Target, WM_EVENT};
 use tray::{Tray, WM_TRAY};
-
-pub const CAN_GRAB: bool = true;
 
 /// The icon, the shortcut and a window that receives their messages.
 struct Shell {
@@ -290,6 +288,14 @@ impl Desktop for Shell {
 }
 
 impl Grabber for Shell {
+    fn features(&self) -> Features {
+        Features {
+            grab: true,
+            shortcut: true,
+            recording_takes_focus: false,
+        }
+    }
+
     fn set_shortcut(&self, shortcut: Option<Shortcut>) {
         self.tray.set_tip(tip(shortcut.as_ref()));
         self.hotkey.send(Task::Change(shortcut));

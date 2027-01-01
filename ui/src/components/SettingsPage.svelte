@@ -58,6 +58,11 @@
     fetch("/api/shortcut", { method: "DELETE", keepalive: true }).catch(() => {});
   }
 
+  /** The app only takes the keys while the user is looking at the button. */
+  function leaveRecording() {
+    if (!app.recordingTakesFocus) stopRecording();
+  }
+
   // ---- Category ----
 
   let isNaming = $state(false);
@@ -132,25 +137,31 @@
           <div>
             <h3>Shortcut {@render status("shortcut")}</h3>
             <p>Freezes the screen so that you can drag a box over some text.</p>
-            {#if warning && !recording}<p class="problem">{warning}</p>{/if}
+            {#if !app.hasShortcut}
+              <p>
+                This desktop does not let typewriter notice a shortcut. In the settings of the desktop, let a key of
+                your choice run <code>typewriter grab</code>.
+              </p>
+            {:else if warning && !recording}<p class="problem">{warning}</p>{/if}
             {@render problem("shortcut")}
           </div>
-          <div class="control">
-            {#if recording}
-              <span class="hint">Press keys or a mouse button…</span>
-            {:else if isOff}
-              <span class="hint">Turned off</span>
-            {:else}
-              <span class="keys">{#each settings.shortcut.split("+") as key}<kbd>{key}</kbd>{/each}</span>
-            {/if}
-            <!-- The keys are only meant for the shortcut while the user is looking at it. -->
-            <button class="button" onclick={() => (recording ? stopRecording() : record())} onblur={stopRecording}>
-              {recording ? "Cancel" : "Change"}
-            </button>
-            {#if !isOff && !recording}
-              <button class="button" onclick={() => change("shortcut", NO_SHORTCUT)}>Turn off</button>
-            {/if}
-          </div>
+          {#if app.hasShortcut}
+            <div class="control">
+              {#if recording}
+                <span class="hint">Press keys or a mouse button…</span>
+              {:else if isOff}
+                <span class="hint">Turned off</span>
+              {:else}
+                <span class="keys">{#each settings.shortcut.split("+") as key}<kbd>{key}</kbd>{/each}</span>
+              {/if}
+              <button class="button" onclick={() => (recording ? stopRecording() : record())} onblur={leaveRecording}>
+                {recording ? "Cancel" : "Change"}
+              </button>
+              {#if !isOff && !recording}
+                <button class="button" onclick={() => change("shortcut", NO_SHORTCUT)}>Turn off</button>
+              {/if}
+            </div>
+          {/if}
         </div>
 
         <div class="setting">

@@ -8,7 +8,6 @@
 //! | ----------------------- | ---------------------------------------------- |
 //! | `run`                   | starts the app and returns when the user quits |
 //! | `show_error`            | tells the user why the app cannot run          |
-//! | `CAN_GRAB`              | whether the user can grab text from the screen |
 //! | `folders`               | where the files of the app belong              |
 //! | `steam_folder`          | where Steam is installed                       |
 //! | `program_of`            | which program a game mod means                 |
@@ -32,6 +31,7 @@ use std::{
 
 use anyhow::Result;
 use image::RgbaImage;
+use serde::Serialize;
 
 use crate::shortcut::Shortcut;
 
@@ -41,8 +41,7 @@ use self::linux as system;
 use self::windows as system;
 
 pub use system::{
-    CAN_GRAB, camera, encoder, folders, lower_priority, program_of, run, show_error, sound,
-    steam_folder,
+    camera, encoder, folders, lower_priority, program_of, run, show_error, sound, steam_folder,
 };
 
 /// Can be the same folder.
@@ -64,12 +63,27 @@ pub trait Desktop {
     /// Lets [`run`] return soon.
     fn quit(&self);
 
-    /// Nothing if [`CAN_GRAB`] is false.
+    /// Nothing if this desktop does not let the app show a frozen screen.
     fn grabber(&self) -> Option<&dyn Grabber>;
+}
+
+/// What the page needs to know about grabbing text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Features {
+    /// Whether the user can grab text from the screen.
+    pub grab: bool,
+    /// Whether the app notices the shortcut by itself. Otherwise, the desktop has to run
+    /// `typewriter grab`.
+    pub shortcut: bool,
+    /// Whether the page loses the keyboard while a shortcut is recorded.
+    pub recording_takes_focus: bool,
 }
 
 /// Lets the user grab text from the screen.
 pub trait Grabber {
+    fn features(&self) -> Features;
+
     /// Without a shortcut, it is turned off.
     fn set_shortcut(&self, shortcut: Option<Shortcut>);
 

@@ -26,7 +26,7 @@ use crate::{
     config::{self, Config},
     history::{History, Line, NewLine, Source},
     media::Kind,
-    platform,
+    platform::{self, Features},
     recorder::{Moment, News},
     shortcut::Shortcut,
     steam,
@@ -63,6 +63,7 @@ pub struct Page {
     history: Arc<History>,
     /// The file with the settings, which the page can change.
     config: PathBuf,
+    features: Features,
     tell: Box<dyn Fn(Event) + Send + Sync>,
     /// Replaced when the port changes.
     server: Mutex<Arc<Server>>,
@@ -76,6 +77,8 @@ pub enum Event {
     /// that the user has cancelled.
     Record(Sender<Shortcut>),
     StopRecording,
+    /// The user wants to grab text, or to stop if the screen is frozen already.
+    Grab,
     /// The program with this number shows the text of a line since this time.
     Picture(Line, u32, Instant),
     /// Something has happened at this time to a line that a game speaks.
@@ -93,13 +96,6 @@ struct Move {
     ids: Vec<u64>,
     game: Option<String>,
     tab: Option<String>,
-}
-
-/// What works on this system.
-#[derive(Serialize)]
-struct Features {
-    /// Whether the user can grab text from the screen.
-    grab: bool,
 }
 
 struct Reply {
@@ -124,11 +120,13 @@ impl Page {
         history: Arc<History>,
         config: PathBuf,
         port: u16,
+        features: Features,
         tell: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<Arc<Self>> {
         let page = Arc::new(Self {
             history,
             config,
+            features,
             tell: Box::new(tell),
             server: Mutex::new(listen(port)?),
         });
@@ -252,9 +250,13 @@ impl Page {
             }
             (Method::Get, _) if let Some((kind, id)) = file => self.file(kind, id),
             (Method::Get, "/api/settings") => Reply::json(200, &Config::load(&self.config)?),
-            (Method::Get, "/api/features") => {
-                let grab = platform::CAN_GRAB;
-                Reply::json(200, &Features { grab })
+            (Method::Get, "/api/features") => Reply::json(200, &self.features),
+            (Method::Post, "/api/grab") => {
+                if !self.features.grab {
+                    return Err(Reply::error(501, "this desktop does not support it"));
+                }
+                (self.tell)(Event::Grab);
+                Ok(Reply::done())
             }
             (Method::Post, "/api/shortcut") => match self.record_shortcut() {
                 Some(shortcut) => Reply::json(200, &shortcut),
@@ -508,6 +510,12 @@ mod tests {
     use super::*;
     use crate::{config::Link, ocr::Language, test_folder::TestFolder};
 
+    const FEATURES: Features = Features {
+        grab: true,
+        shortcut: true,
+        recording_takes_focus: false,
+    };
+
     struct App {
         address: SocketAddr,
         folder: TestFolder,
@@ -516,12 +524,16 @@ mod tests {
 
     impl App {
         fn start() -> Self {
+            Self::start_with(FEATURES)
+        }
+
+        fn start_with(features: Features) -> Self {
             let folder = TestFolder::new();
             let config = folder.path.join("config.toml");
             fs::write(&config, "").unwrap();
             let history = History::open(folder.path.join("history.jsonl")).unwrap();
             let (sender, events) = mpsc::channel();
-            let page = Page::start(Arc::new(history), config, 0, move |event| {
+            let page = Page::start(Arc::new(history), config, 0, features, move |event| {
                 let _ = sender.send(event);
             });
             Self {
@@ -800,8 +812,22 @@ mod tests {
     fn says_what_works() {
         let (status, answer) = App::start().send("GET /api/features", "", "");
         assert_eq!(status, 200);
-        let expected = format!(r#"{{"grab":{}}}"#, platform::CAN_GRAB);
-        assert!(answer.ends_with(&expected), "{answer}");
+        let expected = r#"{"grab":true,"shortcut":true,"recordingTakesFocus":false}"#;
+        assert!(answer.ends_with(expected), "{answer}");
+    }
+
+    #[test]
+    fn grabs_for_the_command() {
+        let app = App::start();
+        let other = "Origin: https://example.com\r\n";
+        assert_eq!(app.send("POST /api/grab", other, "").0, 403);
+        assert!(app.events.try_recv().is_err());
+        assert_eq!(app.send("POST /api/grab", "", "").0, 204);
+        assert!(matches!(app.events.try_recv(), Ok(Event::Grab)));
+
+        let app = App::start_with(Features::default());
+        assert_eq!(app.send("POST /api/grab", "", "").0, 501);
+        assert!(app.events.try_recv().is_err());
     }
 
     #[test]

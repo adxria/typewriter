@@ -64,10 +64,17 @@ impl App {
             let tell = tell.clone();
             move |error| tell(Event::Problem((title, error)))
         };
-        let page = Page::start(history.clone(), paths.config.clone(), config.port, {
-            let tell = tell.clone();
-            move |event| tell(Event::Page(event))
-        })
+        let features = desktop.grabber().map(Grabber::features);
+        let page = Page::start(
+            history.clone(),
+            paths.config.clone(),
+            config.port,
+            features.unwrap_or_default(),
+            {
+                let tell = tell.clone();
+                move |event| tell(Event::Page(event))
+            },
+        )
         .with_context(|| {
             format!(
                 "Another program may already use port {}. Choose a different one in the settings.",
@@ -117,11 +124,7 @@ impl App {
                 Command::Settings => self.open_settings(),
                 Command::Quit => self.desktop.quit(),
             },
-            Event::Shortcut => {
-                if let Some(grabber) = self.desktop.grabber() {
-                    self.grab(grabber);
-                }
-            }
+            Event::Shortcut => self.grab(),
             Event::Read(report) => self.deliver(report),
             Event::Problem((title, error)) => self.complain(title, &error),
         }
@@ -142,6 +145,7 @@ impl App {
                     grabber.stop_recording();
                 }
             }
+            server::Event::Grab => self.grab(),
             server::Event::Picture(line, process, time) => {
                 if self.config.borrow().pictures {
                     self.photographer
@@ -158,7 +162,10 @@ impl App {
         }
     }
 
-    fn grab(&self, grabber: &dyn Grabber) {
+    fn grab(&self) {
+        let Some(grabber) = self.desktop.grabber() else {
+            return;
+        };
         // Pressing the shortcut again closes the frozen screen.
         if grabber.cancel() {
             return;

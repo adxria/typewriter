@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { addressOf, app, nameOf, NO_SHORTCUT, UNCATEGORIZED } from "../lib/app.svelte";
+  import { addressOf, app, nameOf, UNCATEGORIZED } from "../lib/app.svelte";
   import { countTexts } from "../lib/text";
 
   const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -25,11 +25,10 @@
   });
 
   const emptyText = $derived.by(() => {
-    const { shortcut, output } = app.settings;
     if (!app.canGrab) return "Text appears here when you play a game with a mod for typewriter.";
-    if (output === "clipboard") return "Grabbed text goes to the clipboard only. You can change that in the settings.";
-    if (shortcut === NO_SHORTCUT) return "The shortcut is turned off in the settings.";
-    return `Press ${shortcut} in a game and drag a box over some text. It appears here.`;
+    if (app.settings.output === "clipboard") return "Grabbed text goes to the clipboard only. You can change that in the settings.";
+    if (!app.wayToGrab) return "The shortcut is turned off in the settings.";
+    return `${app.wayToGrab} in a game and drag a box over some text. It appears here.`;
   });
 </script>
 

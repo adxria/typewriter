@@ -5,7 +5,7 @@
 use std::{env, path::Path, sync::Arc, thread};
 
 use anyhow::{Context, Result};
-use typewriter::{history::History, server::Page};
+use typewriter::{history::History, platform::Features, server::Page};
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -14,7 +14,12 @@ fn main() -> Result<()> {
 
     let folder = Path::new(&folder);
     let history = Arc::new(History::open(folder.join("history.jsonl"))?);
-    let page = Page::start(history, folder.join("config.toml"), port, |_| {})?;
+    let features = Features {
+        grab: true,
+        shortcut: true,
+        recording_takes_focus: false,
+    };
+    let page = Page::start(history, folder.join("config.toml"), port, features, |_| {})?;
     println!("http://{}", page.address());
     loop {
         thread::park();

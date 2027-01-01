@@ -1,38 +1,66 @@
 //! The icon in the tray, notifications and other programs.
 
-use std::{cell::Cell, collections::HashMap, path::Path, process::Command as Process, thread};
+use std::{
+    cell::Cell, collections::HashMap, path::Path, process::Command as Process, rc::Rc,
+    sync::mpsc::Sender, thread,
+};
 
 use anyhow::{Context, Result, ensure};
 use ksni::{
     Icon, Tray,
     blocking::{Handle, TrayMethods},
-    menu::{MenuItem, StandardItem},
+    menu::{MenuItem, RadioGroup, RadioItem, StandardItem},
 };
 use zbus::{Connection, Variant};
 
+use super::{
+    grabber::ScreenGrabber,
+    inbox::{Inbox, Message},
+};
 use crate::{
     app::{Command, Event},
+    config::{Config, Output},
     platform::{Desktop, Grabber},
 };
+
+/// What the menu offers.
+const OUTPUTS: [(Output, &str); 3] = [
+    (Output::Both, "Send text to page and clipboard"),
+    (Output::Page, "Send text to page only"),
+    (Output::Clipboard, "Send text to clipboard only"),
+];
 
 const ICON: &[u8] = include_bytes!("../../../assets/icon.png");
 
 pub struct Shell {
     /// Nothing if the desktop has no place for icons.
     tray: Option<Handle<Item>>,
-    has_quit: Cell<bool>,
+    /// What the menu shows as chosen.
+    output: Cell<Output>,
+    inbox: Rc<Inbox>,
+    /// Nothing if the desktop does not support it.
+    grabber: Option<ScreenGrabber>,
 }
 
 struct Item {
     icon: Vec<Icon>,
+    /// Where grabbed text goes. Nothing if the user cannot grab text.
+    output: Option<Output>,
     tell: Box<dyn Fn(Command) + Send>,
 }
 
 impl Shell {
-    pub fn new(tell: impl Fn(Event) + Send + 'static) -> Self {
+    pub fn new(inbox: Rc<Inbox>, messages: Sender<Message>, config: &Config) -> Self {
+        let tell = {
+            let messages = messages.clone();
+            // This only fails when the app is about to end.
+            move |command| drop(messages.send(Message::App(Event::Command(command))))
+        };
+        let grabber = ScreenGrabber::new(inbox.clone(), messages, config.shortcut.clone());
         let item = Item {
+            output: grabber.is_some().then_some(config.output),
             icon: icon().into_iter().collect(),
-            tell: Box::new(move |command| tell(Event::Command(command))),
+            tell: Box::new(tell),
         };
         // The app may start before the panel with the icons.
         let tray = item.assume_sni_available(true).spawn();
@@ -41,12 +69,19 @@ impl Shell {
         }
         Self {
             tray: tray.ok(),
-            has_quit: Cell::new(false),
+            output: Cell::new(config.output),
+            inbox,
+            grabber,
         }
     }
 
-    pub fn has_quit(&self) -> bool {
-        self.has_quit.get()
+    /// The page can change this too.
+    pub fn show_output(&self, output: Output) {
+        if self.output.replace(output) != output
+            && let Some(tray) = &self.tray
+        {
+            tray.update(|item| item.output = item.output.map(|_| output));
+        }
     }
 }
 
@@ -66,14 +101,14 @@ impl Desktop for Shell {
     }
 
     fn quit(&self) {
-        self.has_quit.set(true);
+        self.inbox.quit();
         if let Some(tray) = &self.tray {
             tray.shutdown().wait();
         }
     }
 
     fn grabber(&self) -> Option<&dyn Grabber> {
-        None
+        self.grabber.as_ref().map(|grabber| grabber as &dyn Grabber)
     }
 }
 
@@ -103,12 +138,29 @@ impl Tray for Item {
             }
             .into()
         };
-        vec![
-            item("Open page", Command::OpenPage),
-            MenuItem::Separator,
+        let mut menu = vec![item("Open page", Command::OpenPage), MenuItem::Separator];
+        if let Some(output) = self.output {
+            let outputs = RadioGroup {
+                selected: (OUTPUTS.iter())
+                    .position(|(known, _)| *known == output)
+                    .unwrap_or_default(),
+                select: Box::new(|item: &mut Self, index, _| {
+                    (item.tell)(Command::Output(OUTPUTS[index].0));
+                }),
+                options: OUTPUTS
+                    .map(|(_, label)| RadioItem {
+                        label: label.to_owned(),
+                        ..RadioItem::default()
+                    })
+                    .into(),
+            };
+            menu.extend([outputs.into(), MenuItem::Separator]);
+        }
+        menu.extend([
             item("Settings", Command::Settings),
             item("Quit", Command::Quit),
-        ]
+        ]);
+        menu
     }
 }
 

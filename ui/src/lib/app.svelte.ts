@@ -135,8 +135,12 @@ class App {
   isSearching = $state(false);
   /** A problem with the connection. */
   notice = $state("");
-  /** Whether the app can grab text from the screen on this system. */
+  /** Whether the app can grab text from the screen on this desktop. */
   canGrab = $state(true);
+  /** Whether it notices the shortcut by itself. */
+  hasShortcut = $state(true);
+  /** Whether the page loses the keyboard while a shortcut is recorded. */
+  recordingTakesFocus = $state(false);
   /** A mistake in the settings file. */
   mistake = $state("");
   message = $state.raw<Message | null>(null);
@@ -477,7 +481,17 @@ class App {
 
   async #loadFeatures() {
     const response = await fetch("/api/features").catch(() => null);
-    if (response?.ok) this.canGrab = (await response.json()).grab;
+    if (!response?.ok) return;
+    const features = await response.json();
+    this.canGrab = features.grab;
+    this.hasShortcut = features.shortcut;
+    this.recordingTakesFocus = features.recordingTakesFocus;
+  }
+
+  /** How the user starts grabbing text, or null if they have turned it off. */
+  get wayToGrab(): string | null {
+    if (!this.hasShortcut) return "Press your key for typewriter";
+    return this.settings.shortcut === NO_SHORTCUT ? null : `Press ${this.settings.shortcut}`;
   }
 
   /** Returns what went wrong, or null. */

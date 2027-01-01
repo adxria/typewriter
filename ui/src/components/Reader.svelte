@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { on } from "svelte/events";
-  import { ALL, app, findSessions, isNewScene, nameOf, NO_SHORTCUT, type Line } from "../lib/app.svelte";
+  import { ALL, app, findSessions, isNewScene, nameOf, type Line } from "../lib/app.svelte";
   import { fontFamily, options } from "../lib/options.svelte";
   import { places, type Place } from "../lib/places.svelte";
   import Icon from "./Icon.svelte";
@@ -305,8 +305,8 @@
   const emptyText = $derived.by(() => {
     if (tab) return "There is no text in this tab yet.";
     if (!app.canGrab || app.settings.category !== category || app.settings.output === "clipboard") return "There is no text here yet.";
-    if (app.settings.shortcut === NO_SHORTCUT) return "There is no text here yet. The shortcut is turned off in the settings.";
-    return `There is no text here yet. Press ${app.settings.shortcut} in the game and drag a box over some text.`;
+    if (!app.wayToGrab) return "There is no text here yet. The shortcut is turned off in the settings.";
+    return `There is no text here yet. ${app.wayToGrab} in the game and drag a box over some text.`;
   });
 </script>
 

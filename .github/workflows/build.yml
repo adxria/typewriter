@@ -37,7 +37,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang libopus-dev libpipewire-0.3-dev pkg-config
+          sudo apt-get install --yes clang libopus-dev libpipewire-0.3-dev libxkbcommon-dev pkg-config
       # The page becomes a part of the program, so it comes first.
       - run: npm ci
         working-directory: ui

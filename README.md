@@ -16,10 +16,10 @@ It was made for learning Japanese with games. Japanese text gets extra care:
 furigana is left out and typical recognition mistakes are fixed. Other languages
 work too.
 
-| What works                                | Windows | Linux   |
-| ----------------------------------------- | ------- | ------- |
-| Text, pictures and sound from game mods   | yes     | yes     |
-| Grabbing text from the screen             | yes     | not yet |
+| What works                                | Windows | Linux                     |
+| ----------------------------------------- | ------- | ------------------------- |
+| Text, pictures and sound from game mods   | yes     | yes                       |
+| Grabbing text from the screen             | yes     | [Hyprland](#linux) only   |
 
 ## Install on Windows
 
@@ -59,12 +59,19 @@ distributions have, and the Opus library (`opus` or `libopus0`).
    sed -i "s|^Exec=|&$HOME/.local/bin/|" ~/.local/share/applications/typewriter.desktop
    ```
 
-3. Start typewriter. Its icon appears in the tray. If your desktop has none, start
+3. To grab text from the screen, download
+   [Screen AI](https://chrome-infra-packages.appspot.com/dl/chromium/third_party/screen-ai/linux/+/latest)
+   (96 MB), which recognizes the text. It comes from Google's server for Chromium and is
+   not part of typewriter. Create the folder `~/.local/share/typewriter/screen-ai`, open
+   the zip file and copy everything from its `resources` folder into it, so that
+   `libchromescreenai.so` is directly inside `screen-ai`.
+4. Start typewriter. Its icon appears in the tray. If your desktop has none, start
    typewriter again to open the page.
 
 Windows games that run with Proton or Wine work with the same mods. The page of each mod
 says how to install it. There are some limits:
 
+- Grabbing text needs [Hyprland](#linux). Other desktops only get text from mods.
 - Games that use Wayland directly, for example with `PROTON_ENABLE_WAYLAND`, get no
   pictures yet.
 - Steam from Flatpak is not supported yet. Its games may send only text.
@@ -100,8 +107,25 @@ the `media` folder from `%LOCALAPPDATA%\typewriter` to the second one.
   or both, and to open the settings, such as the shortcut and the language. They
   are on the page too.
 
-On Windows, the game must run in a window or in borderless mode, not in exclusive
-fullscreen.
+### Windows
+
+The game must run in a window or in borderless mode, not in exclusive fullscreen.
+
+### Linux
+
+With Hyprland 0.57 or newer, typewriter notices Alt+Q by itself, and you can change it on
+the page. If Hyprland already uses a shortcut for something else, typewriter tells you.
+
+You can also choose the key in the settings of Hyprland, for example if your version is
+older. Turn off the shortcut on the page then, and let the key run `typewriter grab`:
+
+```lua
+hl.bind("ALT + Q", hl.dsp.exec_cmd("typewriter grab"))
+```
+
+Use the whole path, such as `~/.local/bin/typewriter`, if Hyprland does not find it. The
+picture that is saved with the text shows the whole monitor, because Wayland does not say
+where the window of the game is.
 
 ## Game mods
 
@@ -118,12 +142,12 @@ that website with the text. Other computers and websites cannot open the page.
 
 You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org). The page is
 part of the program, so build it first. On Linux you also need Clang and the files for
-developers of PipeWire and Opus:
+developers of PipeWire, Opus and xkbcommon:
 
-| Distribution   | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| Arch           | `sudo pacman -S --needed clang pkgconf libpipewire opus`             |
-| Debian, Ubuntu | `sudo apt install clang pkg-config libpipewire-0.3-dev libopus-dev`  |
+| Distribution   | Command                                                                               |
+| -------------- | ------------------------------------------------------------------------------------- |
+| Arch           | `sudo pacman -S --needed clang pkgconf libpipewire opus libxkbcommon`                 |
+| Debian, Ubuntu | `sudo apt install clang pkg-config libpipewire-0.3-dev libopus-dev libxkbcommon-dev`  |
 
 ```
 cd ui

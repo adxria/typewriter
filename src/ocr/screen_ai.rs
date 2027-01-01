@@ -18,7 +18,11 @@ use prost::Message;
 
 use super::{Bounds, Engine, Line};
 
-const LIBRARY_NAME: &str = "chrome_screen_ai.dll";
+const LIBRARY_NAME: &str = if cfg!(windows) {
+    "chrome_screen_ai.dll"
+} else {
+    "libchromescreenai.so"
+};
 
 /// The library asks for its model files through plain C callbacks, which
 /// cannot carry state, so the folder has to be global.

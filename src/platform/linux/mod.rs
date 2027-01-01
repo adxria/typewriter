@@ -1,14 +1,26 @@
 //! Linux with Wayland or X11.
 //!
 //! Text, pictures and sound from game mods work, also from Windows games that run with
-//! Proton or Wine. Grabbing text from the screen does not work yet.
+//! Proton or Wine. Grabbing text from the screen needs Hyprland for now, see [`grabber`].
 
 pub mod camera;
+mod canvas;
+mod clipboard;
+mod cover;
 mod desktop;
 pub mod encoder;
+mod grabber;
+mod hotkey;
+mod inbox;
+mod keyboard;
+mod keys;
 mod mp4;
 mod program;
+mod recording;
+mod screen;
+mod selection;
 pub mod sound;
+mod wayland;
 
 use std::{
     env,
@@ -26,10 +38,9 @@ use crate::{
     config::{Config, Paths},
 };
 use desktop::Shell;
+use inbox::{Inbox, Message};
 
 pub use program::program_of;
-
-pub const CAN_GRAB: bool = false;
 
 /// Where Steam can be in the home folder, as a normal program or from Flatpak.
 const STEAM_FOLDERS: [&str; 3] = [
@@ -49,19 +60,17 @@ pub fn run() -> Result<()> {
         return desktop::open(&format!("http://127.0.0.1:{}", config.port));
     };
 
-    let (events, queue) = mpsc::channel();
+    let (messages, queue) = mpsc::channel();
+    let inbox = Rc::new(Inbox::new(queue));
+    let shell = Rc::new(Shell::new(inbox.clone(), messages.clone(), &config));
     let tell = move |event| {
         // This only fails when the app is about to end.
-        let _ = events.send(event);
+        let _ = messages.send(Message::App(event));
     };
-    let shell = Rc::new(Shell::new(tell.clone()));
-    let app = App::start(shell.clone(), paths, config, tell)?;
-    for event in queue {
-        app.handle(event);
-        if shell.has_quit() {
-            break;
-        }
-    }
+    let app = Rc::new(App::start(shell.clone(), paths, config, tell)?);
+    inbox.connect(&app, move |app| shell.show_output(app.output()));
+    // Nobody waits for a selection here.
+    while inbox.handle().is_some() {}
     Ok(())
 }
 
@@ -80,7 +89,7 @@ fn lock(path: &Path) -> Result<Option<File>> {
 }
 
 pub fn show_error(error: &Error) {
-    desktop::notify("typewriter could not start", &format!("{error:#}"));
+    desktop::notify("typewriter has a problem", &format!("{error:#}"));
 }
 
 pub fn folders() -> Result<Folders> {
